@@ -35,7 +35,7 @@ public sealed class CarboxWindow : Window
     public static readonly (string Name, float Turn, float Height)[] Angles =
     {
         ("Front, from above (stock)", Carbox.StockTurn, Carbox.StockHeight), ("Front left", 45, 18), ("Front right", -45, 18), ("Side", 90, 4), ("Front", 0, 6),
-        ("Back left", 135, 18), ("From above", 30, 55),
+        ("Back left", 135, 18), ("From above", 30, 55), ("Front left, low (as Toyo)", Carbox.ShowroomTurn, Carbox.ShowroomHeight),
     };
 
     /// <summary>Ready-made looks: one click for a good carbox, every option still there to change after</summary>
@@ -47,10 +47,13 @@ public sealed class CarboxWindow : Window
         ("Racing: red, white name", n => new Carbox.Style(Carbox.Back.Gradient, new SKColor(205, 25, 35), new SKColor(90, 0, 12), null, n, Carbox.NameStyle.Plain, Carbox.NamePlace.Bottom, SKColors.White, 1.1f, 1, 0, true, false)),
         ("Side: the name down the left side, its echoes behind the car", n => Carbox.Stock(n, StockColour) with { Way = Carbox.NameWay.Down, Place = Carbox.NamePlace.Top }),
         ("Clean: white, no name", n => new Carbox.Style(Name: n, Text: Carbox.NameStyle.None, CarSize: 1.25f)),
+        ("Toyo: the car's colour behind, its name on top, the year under the car", n => ShowroomStyle with { Name = n }),
     };
 
     /// <summary>The name's colour in the stock look: from the car's own texture</summary>
     static SKColor StockColour = new(0xD0, 0x30, 0x30);
+    /// <summary>Toyo's look in this car's colours</summary>
+    static Carbox.Style ShowroomStyle = Carbox.Showroom("", null);
 
     Action sync = () => { };
     Slider turn = null!, height = null!, tiltSlider = null!;
@@ -112,8 +115,23 @@ public sealed class CarboxWindow : Window
     /// <summary>A ready-made look, the name kept</summary>
     public void UseLook(int i)
     {
-        Style = Looks[i].Make(Style.Name);
+        var was = Style.Text;
+        var made = Looks[i].Make(Style.Name);
+        // A second line typed in stays with Toyo's look; the other looks start without one
+        if (made.Text == Carbox.NameStyle.Showroom && Style.Second != "") made = made with { Second = Style.Second };
+        Style = made;
         sync();
+        // Toyo's look has its own view of the car; going from it to another look goes back to the stock view
+        bool showroom = Style.Text == Carbox.NameStyle.Showroom;
+        if (showroom != (was == Carbox.NameStyle.Showroom))
+        {
+            CarTurn = showroom ? Carbox.ShowroomTurn : Carbox.StockTurn;
+            CarHeight = showroom ? Carbox.ShowroomHeight : Carbox.StockHeight;
+            syncing = true;
+            turn.Value = CarTurn; height.Value = CarHeight;
+            syncing = false;
+            Reshoot();
+        }
         Compose();
     }
 
@@ -126,7 +144,11 @@ public sealed class CarboxWindow : Window
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         Background = Look.Panel;
         Foreground = Look.Text;
-        using (var tex = doc.Car!.Game.Find(doc.D.TPage) is { } tf ? Images.Load(tf) : null) StockColour = Carbox.NameColourFrom(tex);
+        using (var tex = doc.Car!.Game.Find(doc.D.TPage) is { } tf ? Images.Load(tf) : null)
+        {
+            StockColour = Carbox.NameColourFrom(tex);
+            ShowroomStyle = Carbox.Showroom(doc.D.Name, tex);
+        }
         Style = Load() ?? Carbox.Stock(doc.D.Name, StockColour);
         if (Style.Name == "") Style = Style with { Name = doc.D.Name };
 
@@ -178,8 +200,8 @@ public sealed class CarboxWindow : Window
 
         Head("The car");
         Pick("Angle", Angles.Select(a => a.Name).ToArray(), 0, i => { turn.Value = Angles[i].Turn; height.Value = Angles[i].Height; });
-        turn = Slide("Turn", -180, 180, CarTurn, v => { CarTurn = (float)v; Reshoot(); });
-        height = Slide("Height", 0, 70, CarHeight, v => { CarHeight = (float)v; Reshoot(); });
+        turn = Slide("Turn", -180, 180, CarTurn, v => { if (syncing) return; CarTurn = (float)v; Reshoot(); });
+        height = Slide("Height", 0, 70, CarHeight, v => { if (syncing) return; CarHeight = (float)v; Reshoot(); });
         tiltSlider = null!;
         var tilt = Slide("Tilt", -45, 45, Style.Tilt, v => Set(Style with { Tilt = (float)v }));
         tiltSlider = tilt;
@@ -222,22 +244,31 @@ public sealed class CarboxWindow : Window
         var nameCol = Colour("Colour", Style.NameColour ?? new SKColor(0xD0, 0x30, 0x30), c => Set(Style with { NameColour = c }));
         var nameFit = Pick("Length", Carbox.NameFitNames, (int)Style.Fit, i => Set(Style with { Fit = (Carbox.NameFit)i }));
         ToolTip.SetTip(nameFit, "As wide as the box: any name fills it from side to side (or top to bottom), as the stock cars' do");
-        var nameSize = Slide("Height", 0.4, 2.4, Style.NameSize, v => Set(Style with { NameSize = (float)v }));
-        ToolTip.SetTip(nameSize, "How tall the letters are");
+        var nameSize = Slide("Text height", 0.4, 2.4, Style.NameSize, v => Set(Style with { NameSize = (float)v }));
+        ToolTip.SetTip(nameSize, "How tall the letters are, in every length: as wide as the box too");
         var nameWidth = Slide("Width", 0.3, 2, Style.NameWidth, v => Set(Style with { NameWidth = (float)v }));
         ToolTip.SetTip(nameWidth, "Stretched or squeezed along the way it runs");
         var spacing = Slide("Kerning", -0.3, 1, Style.Spacing, v => Set(Style with { Spacing = (float)v }));
         ToolTip.SetTip(spacing, "The room between the letters: left closes them up, right spreads them");
+        var lineGap = Slide("Line spacing", -0.3, 1.5, Style.LineGap, v => Set(Style with { LineGap = (float)v }));
+        ToolTip.SetTip(lineGap, "The room between lines: the name and its second line (or the short line under it), the echoes, letters one under the other");
+        var second = new TextBox { Text = Style.Second, FontSize = 12, Watermark = "A second line: the year, the maker..." };
+        second.TextChanged += (_, _) => Set(Style with { Second = second.Text ?? "" });
+        Row("Second line", second);
+        var secondSize = Slide("Its height", 0.15, 1, Style.SecondSize, v => Set(Style with { SecondSize = (float)v }));
+        ToolTip.SetTip(secondSize, "The second line's letters, as a part of the name's");
+        var secondCol = Colour("Its colour", Style.SecondColour ?? new SKColor(236, 240, 242), c => Set(Style with { SecondColour = c }));
         var nameTilt = Slide("Slant", -45, 45, Style.NameTilt, v => Set(Style with { NameTilt = (float)v }));
         ToolTip.SetTip(nameTilt, "The name turned a little, on top of its direction");
         var nameShift = Slide("Move", -0.3, 0.6, Style.NameShift, v => Set(Style with { NameShift = (float)v }));
         ToolTip.SetTip(nameShift, "Away from its edge, into the box");
         var resetName = new Button { Content = "Letters as in the stock look", FontSize = 12, Padding = new Thickness(10, 3), HorizontalAlignment = HorizontalAlignment.Right };
-        ToolTip.SetTip(resetName, "Direction, place, length, height, width, kerning, slant and move back; the text, style and colour stay");
+        ToolTip.SetTip(resetName, "Direction, place, length, height, width, kerning, line spacing, slant and move back; the text, style and colour stay");
         resetName.Click += (_, _) =>
         {
             var d0 = new Carbox.Style();
-            Style = Style with { Way = d0.Way, Place = d0.Place, Fit = d0.Fit, NameSize = d0.NameSize, NameWidth = d0.NameWidth, Spacing = d0.Spacing, NameTilt = d0.NameTilt, NameShift = d0.NameShift };
+            var d1 = Style.Text == Carbox.NameStyle.Showroom ? ShowroomStyle : d0;
+            Style = Style with { Way = d1.Way, Place = d1.Place, Fit = d1.Fit, NameSize = d1.NameSize, NameWidth = d1.NameWidth, Spacing = d1.Spacing, NameTilt = d1.NameTilt, NameShift = d1.NameShift, LineGap = d1.LineGap, SecondSize = d1.SecondSize };
             sync();
             Compose();
         };
@@ -265,6 +296,7 @@ public sealed class CarboxWindow : Window
             nameCol.SetValue(A(s.NameColour ?? new SKColor(0xD0, 0x30, 0x30))); nameSize.Value = s.NameSize;
             nameWay.SelectedIndex = (int)s.Way; nameFit.SelectedIndex = (int)s.Fit; nameWidth.Value = s.NameWidth; spacing.Value = s.Spacing;
             nameTilt.Value = s.NameTilt; nameShift.Value = s.NameShift;
+            lineGap.Value = s.LineGap; second.Text = s.Second; secondSize.Value = s.SecondSize; secondCol.SetValue(A(s.SecondColour ?? new SKColor(236, 240, 242)));
             frame.IsChecked = s.Frame;
             behind.IsChecked = s.NameBehind;
             shadow.IsChecked = s.Shadow;
@@ -383,7 +415,8 @@ public sealed class CarboxWindow : Window
     // ---------------------------- the choices, per car ----------------------------
 
     sealed record Kept(int Back, string? C1, string? C2, string? Picture, string Name, int Text, int Place, string? NameColour, float NameSize, float CarSize, float CarLift, bool Frame, float Turn, float Height, bool NameBehind = true, bool Shadow = true, float Tilt = 15,
-        int Way = 0, int Fit = 0, float Spacing = 0, float NameWidth = 1, float NameTilt = 0, float NameShift = 0);
+        int Way = 0, int Fit = 0, float Spacing = 0, float NameWidth = 1, float NameTilt = 0, float NameShift = 0,
+        string Second = "", float LineGap = 0.09f, string? SecondColour = null, float SecondSize = 0.45f);
 
     string Key => "carbox:" + doc.Car!.Folder.ToLowerInvariant();
 
@@ -392,7 +425,7 @@ public sealed class CarboxWindow : Window
         static string? Hex(SKColor? c) => c?.ToString();
         var s = Style;
         Settings.Put(Key, JsonSerializer.Serialize(new Kept((int)s.Background, Hex(s.Colour1), Hex(s.Colour2), s.Picture, s.Name, (int)s.Text, (int)s.Place, Hex(s.NameColour), s.NameSize, s.CarSize, s.CarLift, s.Frame, CarTurn, CarHeight, s.NameBehind, s.Shadow, s.Tilt,
-            (int)s.Way, (int)s.Fit, s.Spacing, s.NameWidth, s.NameTilt, s.NameShift)));
+            (int)s.Way, (int)s.Fit, s.Spacing, s.NameWidth, s.NameTilt, s.NameShift, s.Second, s.LineGap, Hex(s.SecondColour), s.SecondSize)));
     }
 
     Carbox.Style? Load()
@@ -403,7 +436,7 @@ public sealed class CarboxWindow : Window
             static SKColor? C(string? h) => h != null && SKColor.TryParse(h, out var c) ? c : null;
             CarTurn = k.Turn; CarHeight = k.Height;
             return new Carbox.Style((Carbox.Back)k.Back, C(k.C1), C(k.C2), k.Picture, k.Name, (Carbox.NameStyle)k.Text, (Carbox.NamePlace)k.Place, C(k.NameColour), k.NameSize, k.CarSize, k.CarLift, k.Frame, k.NameBehind, k.Shadow, k.Tilt,
-                (Carbox.NameWay)k.Way, (Carbox.NameFit)k.Fit, k.Spacing, k.NameWidth, k.NameTilt, k.NameShift);
+                (Carbox.NameWay)k.Way, (Carbox.NameFit)k.Fit, k.Spacing, k.NameWidth, k.NameTilt, k.NameShift, k.Second, k.LineGap, C(k.SecondColour), k.SecondSize);
         }
         catch (Exception) { return null; }
     }

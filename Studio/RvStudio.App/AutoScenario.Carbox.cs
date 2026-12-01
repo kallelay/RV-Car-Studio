@@ -6,6 +6,62 @@ namespace RvStudio.App;
 // The carbox's name: every direction, length and spacing, drawn where it should be
 public static partial class AutoScenario
 {
+    static SKBitmap EmptyCut()
+    {
+        var none = new SKBitmap(8, 8, SKColorType.Bgra8888, SKAlphaType.Unpremul);
+        none.Erase(SKColors.Transparent);
+        return none;
+    }
+
+    /// <summary>Rows of a carbox where the name's colour is strong (the echoes count as rows too)</summary>
+    static int Rows(SKBitmap b)
+    {
+        int n = 0;
+        for (int y = 0; y < b.Height; y++)
+        {
+            bool ink = false;
+            for (int x = 0; x < b.Width && !ink; x++) { var c = b.GetPixel(x, y); ink = c.Red > 150 && c.Green < 120; }
+            if (ink) n++;
+        }
+        return n;
+    }
+
+    /// <summary>Toyo's layout: the name on top, a short line under it, the car between, the second line at the bottom</summary>
+    static async Task ShowroomTest(CarboxWindow cw)
+    {
+        var s = cw.Style;
+        Check(s.Second == DateTime.Now.Year.ToString() && s.Tilt == 0, $"Toyo's look: the year as the second line, no tilt: {s.Second}, {s.Tilt}");
+        using var box = cw.Result!.Copy();
+        // Where the name's colour is, and where the second line's
+        int Band(Func<SKColor, bool> ink, int y0, int y1)
+        {
+            int n = 0;
+            for (int y = y0; y < y1; y++) for (int x = 0; x < 256; x++) if (ink(box.GetPixel(x, y))) n++;
+            return n;
+        }
+        var acc = s.NameColour!.Value;
+        bool Acc(SKColor c) => Math.Abs(c.Red - acc.Red) + Math.Abs(c.Green - acc.Green) + Math.Abs(c.Blue - acc.Blue) < 60;
+        bool Light(SKColor c) => c.Red > 200 && c.Green > 200 && c.Blue > 200;
+        Check(Band(Acc, 0, 60) > 300, "the name on top, in its colour: " + Band(Acc, 0, 60));
+        Check(Band(Light, 225, 256) > 100, "the second line at the bottom: " + Band(Light, 225, 256));
+        // The whole car inside: nothing of it at the edges
+        using var cut = EmptyCut();
+        var ink = Carbox.Compose(cut, s);
+        Check(ink.GetPixel(2, 128) == box.GetPixel(2, 128) && ink.GetPixel(253, 128) == box.GetPixel(253, 128), "the car keeps off the sides");
+        ink.Dispose();
+        // Text height and line spacing move things in this layout too
+        using var taller = Carbox.Compose(cut, s with { NameSize = s.NameSize * 1.5f });
+        using var wider = Carbox.Compose(cut, s with { LineGap = s.LineGap + 0.6f });
+        int Bar(SKBitmap b) { for (int y = 0; y < 128; y++) { int n = 0; for (int x = 100; x < 156; x++) if (Acc(b.GetPixel(x, y))) n++; if (n == 56) return y; } return -1; }
+        using var plain = Carbox.Compose(cut, s);
+        Check(Bar(taller) > Bar(plain) && Bar(wider) > Bar(plain) && Bar(plain) > 0, $"the line under the name moves down with text height and line spacing: {Bar(plain)}, {Bar(taller)}, {Bar(wider)}");
+        cw.Style = s with { Name = "XM250 Tork Special Edition" };
+        await cw.Shoot();
+        SavePng(cw.Result!, "carbox_toyo_long");
+        cw.Style = s;
+        await cw.Shoot();
+    }
+
     static async Task CarboxText(CarboxWindow cw)
     {
         var keep = cw.Style;
@@ -54,6 +110,23 @@ public static partial class AutoScenario
                 await cw.Shoot();
                 SavePng(cw.Result!, "carbox_way_" + way + (nm == keep.Name ? "" : "_long"));
             }
+        // Text height in the box fit, and the line spacing of the echoes
+        var stockAmw = Carbox.Stock("AMW");
+        Check(Ink(stockAmw with { NameSize = 2.4f }).Height > Ink(stockAmw).Height * 1.3, $"text height makes it taller as wide as the box too: {Ink(stockAmw).Height} -> {Ink(stockAmw with { NameSize = 2.4f }).Height}");
+        Check(Ink(stockAmw with { NameSize = 0.8f }).Height < Ink(stockAmw).Height * 0.8, "and flatter");
+        Check(Math.Abs(Ink(stockAmw with { NameSize = 2.4f }).Width - 246) <= 4, "still as wide as the box");
+        // The first echo over the solid name (a third dark) is the highest row that dark: it goes up with more spacing
+        int EchoTop(float gap)
+        {
+            using var b = Carbox.Compose(EmptyCut(), stockAmw with { Shadow = false, NameColour = SKColors.Black, LineGap = gap });
+            for (int y = 0; y < 256; y++) for (int x = 0; x < 256; x++) if (b.GetPixel(x, y).Red < 170) return y;
+            return 256;
+        }
+        Check(EchoTop(0.8f) < EchoTop(0.09f) - 20, $"line spacing spreads the echoes: the first one's top {EchoTop(0.09f)} -> {EchoTop(0.8f)}");
+        var two = Ink(stockAmw with { Second = "2026" });
+        Check(two.Top < Ink(stockAmw).Top - 10, "a second line goes over a name at the bottom: " + two);
+        var twoWide = Ink(stockAmw with { Second = "2026", LineGap = 0.8f });
+        Check(twoWide.Top < two.Top - 10, $"line spacing moves the second line away: {two.Top} -> {twoWide.Top}");
         cw.Style = keep;
         cw.UseLook(4);
         await Wait(200);

@@ -357,8 +357,18 @@ public static partial class AutoScenario
             if (cw.Result != null)
             {
                 var corner = cw.Result.GetPixel(2, 250);
-                Check(corner.Red > 240 && corner.Green > 240, "on white by default: " + corner);
+                Check(corner.Red > 240 && corner.Green > 240 && cw.Style.Text == Carbox.NameStyle.Echoes, "the stock look by default, on white: " + corner);
                 SavePng(cw.Result!, "carbox_stock_default");
+                // Toyo's look: one more look, with its own view of the car
+                cw.UseLook(CarboxWindow.Looks.Length - 1);
+                for (int i = 0; i < 30 && Math.Abs(cw.CarTurn - Carbox.ShowroomTurn) > 0.01; i++) await Wait(100);
+                await cw.Shoot();
+                Check(cw.Style.Text == Carbox.NameStyle.Showroom && Math.Abs(cw.CarTurn - Carbox.ShowroomTurn) < 0.01 && cw.Result!.GetPixel(2, 250).Red < 140, $"the Toyo look: dark, Toyo's view: turn {cw.CarTurn}");
+                SavePng(cw.Result!, "carbox_toyo");
+                await ShowroomTest(cw);
+                cw.UseLook(0);
+                await Wait(300);
+                Check(Math.Abs(cw.CarTurn - Carbox.StockTurn) < 0.01 && cw.Style.Second == "", "back to the stock look: its view, no second line");
                 // Other angles and tilts, side by side; one click takes one
                 for (int i = 0; i < 100 && !cw.VariationsReady; i++) await Wait(100);
                 Check(cw.VariationsReady, "the maker shows the carbox from other angles and tilts");

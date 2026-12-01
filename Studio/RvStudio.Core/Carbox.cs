@@ -10,7 +10,7 @@ namespace RvStudio.Core;
 public static class Carbox
 {
     public enum Back { Plain, Gradient, Picture }
-    public enum NameStyle { Echoes, Plain, Outline, None }
+    public enum NameStyle { Echoes, Plain, Outline, None, Showroom }
     public enum NamePlace { Top, Bottom, Middle }
     /// <summary>Which way the name runs</summary>
     public enum NameWay { Across, Down, Up, UpsideDown, Stacked }
@@ -18,7 +18,7 @@ public static class Carbox
     public enum NameFit { Box, Shrink, Free }
 
     public static readonly string[] BackNames = { "One colour", "Two colours, top to bottom", "A picture" };
-    public static readonly string[] NameStyleNames = { "Echoes, as the stock cars", "Plain", "Outlined", "No name" };
+    public static readonly string[] NameStyleNames = { "Echoes, as the stock cars", "Plain", "Outlined", "No name", "Title on top, second line under the car (as Toyo)" };
     public static readonly string[] NamePlaceNames = { "At the top (or left)", "At the bottom (or right)", "In the middle" };
     public static readonly string[] NameWayNames = { "Across", "Down the side (turned right)", "Up the side (turned left)", "Upside down (180°)", "Letters one under the other" };
     public static readonly string[] NameFitNames = { "As wide as the box", "Smaller only if too long", "As it comes" };
@@ -34,7 +34,41 @@ public static class Carbox
         Back Background = Back.Plain, SKColor? Colour1 = null, SKColor? Colour2 = null, string? Picture = null,
         string Name = "", NameStyle Text = NameStyle.Echoes, NamePlace Place = NamePlace.Bottom, SKColor? NameColour = null,
         float NameSize = 1.6f, float CarSize = 0.95f, float CarLift = 0.12f, bool Frame = false, bool NameBehind = true, bool Shadow = true, float Tilt = 15,
-        NameWay Way = NameWay.Across, NameFit Fit = NameFit.Box, float Spacing = 0, float NameWidth = 1, float NameTilt = 0, float NameShift = 0);
+        NameWay Way = NameWay.Across, NameFit Fit = NameFit.Box, float Spacing = 0, float NameWidth = 1, float NameTilt = 0, float NameShift = 0,
+        string Second = "", float LineGap = 0.09f, SKColor? SecondColour = null, float SecondSize = 0.45f);
+
+    /// <summary>
+    /// Toyo's carbox: a dark gradient from the car's own colour with a soft light on the floor, the whole car seen
+    /// from low in front, not tilted, between its name on top (spaced capitals, a short line under them) and a second
+    /// line at the bottom (its year, say)
+    /// </summary>
+    public static Style Showroom(string name, SKBitmap? texture, string? second = null)
+    {
+        var (back, accent) = ShowroomColours(texture);
+        back.ToHsv(out var h, out var sat, out _);
+        return new Style(Back.Gradient, SKColor.FromHsv(h, Math.Min(sat, 85), 50), SKColor.FromHsv(h, Math.Min(sat, 85), 26), null, name, NameStyle.Showroom,
+            NamePlace.Top, accent, 1.05f, 1, 0, false, false, true, 0, NameWay.Across, NameFit.Shrink, 0.25f, 1, 0, 0,
+            second ?? DateTime.Now.Year.ToString(), 0.2f, new SKColor(236, 240, 242), 0.45f);
+    }
+
+    /// <summary>Toyo's view of the car: from the front left, a little above (no tilt in the picture)</summary>
+    public const float ShowroomTurn = 38, ShowroomHeight = 16;
+
+    /// <summary>The car's main colour for the background, and a second one that stands out on it for the name (gold-ish when there's none)</summary>
+    public static (SKColor Back, SKColor Accent) ShowroomColours(SKBitmap? texture)
+    {
+        var cols = texture == null ? new List<SKColor>() : CarTools.MainColours(texture).Select(c => c.Sample).Where(c => { c.ToHsv(out _, out var s, out var v); return s > 30 && v > 25; }).ToList();
+        var back = cols.Count > 0 ? cols[0] : new SKColor(30, 110, 130);
+        back.ToHsv(out var bh, out _, out _);
+        foreach (var c in cols.Skip(1))
+        {
+            c.ToHsv(out var h, out var s, out var v);
+            float gap = Math.Abs(((h - bh) % 360 + 540) % 360 - 180);
+            if (gap < 140) continue; // too close to the background's colour: it wouldn't read
+            return (back, SKColor.FromHsv(h, Math.Clamp(s, 45, 75), Math.Max(v, 80)));
+        }
+        return (back, new SKColor(214, 166, 72));
+    }
 
     /// <summary>
     /// The name's shape: feet at y = 0 and its middle at x = 0 (letters one under the other: its middle at 0, 0), as high
@@ -61,7 +95,7 @@ public static class Carbox
                 // A column: each letter under the last, its middle on the line
                 if (ch.Trim() == "") { at += cap * 0.5f; continue; }
                 path.AddPath(g, -g.TightBounds.MidX, at + cap);
-                at += cap * 1.12f + gap;
+                at += cap * (1 + Math.Clamp(s.LineGap, -0.5f, 3f)) + 0.03f * cap + gap;
             }
             else
             {
@@ -82,13 +116,17 @@ public static class Carbox
             // Exactly as long as the box. The height gives way first, so the letters keep their shape as far as it
             // reads; the rest is stretch
             along = room / length;
-            scale *= Math.Clamp(along / scale, 0.6f, 1.35f);
+            // As tall as the default height would be (the letters keep their shape as far as it reads), then Height
+            // on top of that: so the Height slider makes them taller or flatter in this fit too
+            float natural = size / 6f * 1.6f * 0.79f / thick;
+            scale = natural * Math.Clamp(along / natural, 0.6f, 1.35f) * Math.Clamp(s.NameSize, 0.2f, 3f) / 1.6f;
             along *= span;
         }
         else
         {
             along = scale * span;
-            if (s.Fit == NameFit.Shrink && length * along > room) { float k = room / (length * along); along *= k; scale *= k; }
+            // Too long: it fits, narrower letters first and lower only part of the way, so the text height still counts
+            if (s.Fit == NameFit.Shrink && length * along > room) { float k = room / (length * along); along *= k; scale *= MathF.Sqrt(k); }
         }
         height = thick * scale;
         path.Transform(stacked
@@ -156,6 +194,7 @@ public static class Carbox
     /// <summary>The carbox, size x size (256 as the game's own)</summary>
     public static SKBitmap Compose(SKBitmap cut, Style s, int size = 256)
     {
+        if (s.Text == NameStyle.Showroom) return ComposeShowroom(cut, s, size);
         var bmp = new SKBitmap(size, size, SKColorType.Bgra8888, SKAlphaType.Opaque);
         using var cv = new SKCanvas(bmp);
         var c1 = s.Colour1 ?? SKColors.White;
@@ -190,6 +229,8 @@ public static class Carbox
         float nameH = 0;
         using var namePath = named ? NamePath(name, typeface, s, size, out nameH) : new SKPath();
         if (nameH <= 0) named = false;
+        float secondH = 0;
+        using var secondPath = named && s.Second.Trim() != "" ? SecondPath(s.Second.Trim().ToUpperInvariant(), typeface, s, size, nameH, out secondH) : null;
 
         void Name()
         {
@@ -199,7 +240,7 @@ public static class Carbox
             float turn = s.Way switch { NameWay.Down => 90, NameWay.Up => -90, NameWay.UpsideDown => 180, _ => 0 };
             bool low = s.Way is NameWay.Down or NameWay.UpsideDown ? s.Place == NamePlace.Top : s.Place == NamePlace.Bottom;
             bool mid = s.Place == NamePlace.Middle;
-            float edge = size * 0.04f, step = nameH * 1.09f;
+            float edge = size * 0.04f, step = nameH * (1 + Math.Clamp(s.LineGap, -0.5f, 3f));
             // The solid one's middle, across the way it runs; the echoes go from its edge into the box (both ways from the middle)
             float main = mid ? size / 2f : low ? size - edge - nameH / 2 : edge + nameH / 2;
             int dir = low ? -1 : 1;
@@ -250,6 +291,18 @@ public static class Carbox
                     One(main);
                     break;
             }
+            // The second line beside the name, towards the box's middle, the line spacing apart
+            if (!stacked && secondPath != null)
+            {
+                paint.Style = SKPaintStyle.Fill;
+                paint.Color = s.SecondColour ?? nameColour;
+                float gapL = nameH * Math.Clamp(s.LineGap, -0.5f, 3f);
+                float at = main + (low ? -(nameH / 2 + gapL + secondH) : nameH / 2 + gapL);
+                cv.Save();
+                cv.Translate(size / 2f, at + secondH);
+                cv.DrawPath(secondPath, paint);
+                cv.Restore();
+            }
             cv.Restore();
         }
 
@@ -297,6 +350,137 @@ public static class Carbox
             cv.DrawRect(fp.StrokeWidth / 2, fp.StrokeWidth / 2, size - fp.StrokeWidth, size - fp.StrokeWidth, fp);
         }
 
+        return bmp;
+    }
+
+    /// <summary>The second line: as high as SecondSize of the name, smaller only if it would run off</summary>
+    static SKPath SecondPath(string text, SKTypeface face, Style s, int size, float nameH, out float height)
+    {
+        // Free fit at 1: its letters cap-high size/6 * 0.79; scaled to the asked height after
+        var t = s with { Way = NameWay.Across, Fit = NameFit.Free, NameSize = 1, NameWidth = 1 };
+        var p = NamePath(text, face, t, size, out float h0);
+        height = 0;
+        if (h0 <= 0) return p;
+        float k = nameH * Math.Clamp(s.SecondSize, 0.1f, 2f) / h0;
+        var b = p.TightBounds;
+        if (b.Width * k > size * 0.92f) k = size * 0.92f / b.Width;
+        p.Transform(SKMatrix.CreateScale(k, k));
+        height = h0 * k;
+        return p;
+    }
+
+    /// <summary>The heavy, spaced capitals of Toyo's carbox: Bahnschrift bold on Windows, a bold sans elsewhere</summary>
+    static SKTypeface ShowroomFace()
+    {
+        foreach (var f in new[] { "Bahnschrift", "DIN Alternate", "Segoe UI", "DejaVu Sans" })
+            if (SKTypeface.FromFamilyName(f, SKFontStyleWeight.Bold, SKFontStyleWidth.Normal, SKFontStyleSlant.Upright) is { } t && t.FamilyName.Equals(f, StringComparison.OrdinalIgnoreCase)) return t;
+        return SKTypeface.FromFamilyName(null, SKFontStyle.Bold);
+    }
+
+    /// <summary>
+    /// Toyo's layout: the gradient with a light on the floor, the name on top with a short line under it, the whole car
+    /// between it and the second line at the bottom, a soft shadow under the car
+    /// </summary>
+    static SKBitmap ComposeShowroom(SKBitmap cut, Style s, int size)
+    {
+        var bmp = new SKBitmap(size, size, SKColorType.Bgra8888, SKAlphaType.Opaque);
+        using var cv = new SKCanvas(bmp);
+        var c1 = s.Colour1 ?? new SKColor(28, 100, 120);
+        var c2 = s.Colour2 ?? new SKColor(14, 50, 62);
+        if (s.Background == Back.Picture && s.Picture != null && Images.Load(s.Picture) is { } pic)
+        {
+            using (pic)
+            {
+                float k = Math.Max(size / (float)pic.Width, size / (float)pic.Height);
+                float pw = pic.Width * k, ph = pic.Height * k;
+                using var pp = new SKPaint { FilterQuality = SKFilterQuality.High };
+                cv.DrawBitmap(pic, new SKRect((size - pw) / 2, (size - ph) / 2, (size + pw) / 2, (size + ph) / 2), pp);
+            }
+        }
+        else if (s.Background == Back.Plain) cv.Clear(c1);
+        else
+        {
+            using var sh = SKShader.CreateLinearGradient(new SKPoint(0, 0), new SKPoint(0, size), new[] { c1, c2 }, SKShaderTileMode.Clamp);
+            using var gp = new SKPaint { Shader = sh };
+            cv.DrawRect(0, 0, size, size, gp);
+        }
+
+        var name = s.Name.Trim().ToUpperInvariant();
+        using var face = ShowroomFace();
+        float nameH = 0, secondH = 0;
+        using var namePath = name != "" ? NamePath(name, face, s with { Way = NameWay.Across }, size, out nameH) : new SKPath();
+        using var secondPath = s.Second.Trim() != "" ? SecondPath(s.Second.Trim().ToUpperInvariant(), face, s, size, Math.Max(nameH, size * 0.14f), out secondH) : null;
+        float gap = Math.Max(nameH, size * 0.1f) * Math.Clamp(s.LineGap, -0.5f, 3f);
+        float edge = size * 0.045f;
+        float barY = edge + nameH + gap, barH = nameH > 0 ? Math.Max(1.5f, size * 0.009f) : 0;
+        float top = nameH > 0 ? barY + barH + size * 0.03f : size * 0.04f;
+        float bottom = secondH > 0 ? size - edge - secondH - size * 0.035f : size * 0.96f;
+        top += s.NameShift * size * 0.2f;
+
+        // The car: all of it, a margin at the sides, between the name and the second line
+        var b = Bounds(cut);
+        float boxW = size * 0.868f, boxH = Math.Max(size * 0.2f, bottom - top);
+        float scale = Math.Min(boxW / b.Width, boxH / b.Height) * Math.Clamp(s.CarSize, 0.4f, 1.6f);
+        float cw = b.Width * scale, ch = b.Height * scale;
+        float cx = (size - cw) / 2, cy = top + (boxH - ch) / 2 + size * 0.015f - s.CarLift * size * 0.25f;
+        var dest = new SKRect(cx, cy, cx + cw, cy + ch);
+
+        // A soft light on the floor under the car
+        using (var glow = SKShader.CreateRadialGradient(new SKPoint(size / 2f, cy + ch * 0.8f), size * 0.45f,
+                   new[] { new SKColor(255, 255, 255, 80), new SKColor(255, 255, 255, 0) }, SKShaderTileMode.Clamp))
+        using (var gp = new SKPaint { Shader = glow, IsAntialias = true })
+        {
+            cv.Save();
+            cv.Scale(1, 0.45f, size / 2f, cy + ch * 0.8f);
+            cv.DrawCircle(size / 2f, cy + ch * 0.8f, size * 0.45f, gp);
+            cv.Restore();
+        }
+
+        cv.Save();
+        if (Math.Abs(s.Tilt) > 0.01f) cv.RotateDegrees(s.Tilt, dest.MidX, dest.MidY);
+        if (s.Shadow)
+        {
+            using var sh = new SKPaint
+            {
+                FilterQuality = SKFilterQuality.High, IsAntialias = true,
+                ColorFilter = SKColorFilter.CreateBlendMode(new SKColor(2, 10, 14, 150), SKBlendMode.SrcIn),
+                ImageFilter = SKImageFilter.CreateBlur(size * 0.023f, size * 0.023f)
+            };
+            var sd = dest;
+            sd.Offset(0, size * 0.02f);
+            cv.DrawBitmap(cut, new SKRect(b.Left, b.Top, b.Right, b.Bottom), sd, sh);
+        }
+        using (var cp = new SKPaint { FilterQuality = SKFilterQuality.High, IsAntialias = true })
+            cv.DrawBitmap(cut, new SKRect(b.Left, b.Top, b.Right, b.Bottom), dest, cp);
+        cv.Restore();
+
+        using var paint = new SKPaint { IsAntialias = true };
+        var accent = s.NameColour ?? new SKColor(214, 166, 72);
+        if (nameH > 0)
+        {
+            cv.Save();
+            if (Math.Abs(s.NameTilt) > 0.01f) cv.RotateDegrees(s.NameTilt, size / 2f, edge + nameH / 2);
+            cv.Translate(size / 2f, edge + nameH);
+            paint.Color = accent;
+            if (s.Text == NameStyle.Showroom) cv.DrawPath(namePath, paint);
+            cv.Restore();
+            // The short line under the name
+            float bw = size * 0.414f;
+            cv.DrawRect(size / 2f - bw / 2, barY, bw, barH, paint);
+        }
+        if (secondPath != null && secondH > 0)
+        {
+            paint.Color = s.SecondColour ?? new SKColor(236, 240, 242);
+            cv.Save();
+            cv.Translate(size / 2f, size - edge);
+            cv.DrawPath(secondPath, paint);
+            cv.Restore();
+        }
+        if (s.Frame)
+        {
+            using var fp = new SKPaint { Style = SKPaintStyle.Stroke, StrokeWidth = size / 64f, Color = accent, IsAntialias = true };
+            cv.DrawRect(fp.StrokeWidth / 2, fp.StrokeWidth / 2, size - fp.StrokeWidth, size - fp.StrokeWidth, fp);
+        }
         return bmp;
     }
 

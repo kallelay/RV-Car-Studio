@@ -2,9 +2,14 @@ RV Car Studio 3 is a new car editor for Re-Volt / RVGL, written again from the s
 
 ## Download
 
-- **Windows (64-bit): `RvCarStudio-3.0.2-win-x64.zip`**. Unzip it anywhere and run `RvCarStudio.exe`. Nothing to install.
-- **Linux (64-bit): `RvCarStudio-3.0.2-linux-x64.tar.gz`**. `tar -xzf` it and run `./RvCarStudio`. Tested on Ubuntu 24.04.
-- `RvCarStudio-3.0.2-source.zip`: the source they were built from. `SHA256SUMS.txt`: checksums.
+- **Windows (64-bit): `RvCarStudio-3.0.3-win-x64.zip`**. Unzip it anywhere and run `RvCarStudio.exe`. Nothing to install.
+- **Linux (64-bit): `RvCarStudio-3.0.3-linux-x64.tar.gz`**. `tar -xzf` it and run `./RvCarStudio`. Tested on Ubuntu 24.04.
+- `RvCarStudio-3.0.3-source.zip`: the source they were built from. `SHA256SUMS.txt`: checksums.
+
+## New in 3.0.3
+
+- Carbox maker: a new look, "Toyo", made the way Toyo's carbox was: the car's own colour behind it, the whole car from the front left, its name on top with a short line under it, a second line (the year) at the bottom. The stock look stays the default.
+- Carbox maker: Text height now works whatever the length setting, and Line spacing sets the room between lines (the name and its second line, the echoes). A second line of text, with its own height and colour.
 
 ## New in 3.0.2
 
