@@ -121,7 +121,7 @@ public sealed partial class MainWindow : Window
                 Opened += async (_, _) =>
                 {
                     var r = await Dialogs.Ask(this, "The game folder may not be the right one:\n\n• " + string.Join("\n• ", startCheck.Warnings) + "\n\n" + startCheck.Summary,
-                        "Pick another folder", "Keep it");
+                        "Find RVGL / pick another", "Keep it");
                     if (r == 0) await AskGameFolder();
                 };
             else Say(startCheck.Summary.Replace("\n", "   "));
@@ -605,7 +605,7 @@ public sealed partial class MainWindow : Window
     {
         var file = new MenuItem { Header = "File", FontSize = 13 };
         file.Items.Add(Item("Change car...", ChangeCar, "Ctrl+O"));
-        file.Items.Add(Item("Open Re-Volt folder...", async () => await AskGameFolder()));
+        file.Items.Add(Item("Game folder (finds RVGL / rvmm)...", async () => await AskGameFolder()));
         file.Items.Add(Item("New car...", async () => await NewCar()));
         file.Items.Add(Item("Install a car from a zip or folder...", async () => await InstallAsked()));
         file.Items.Add(Item("Undo the last install", async () => await UndoInstall()));
@@ -848,12 +848,14 @@ public sealed partial class MainWindow : Window
     /// </summary>
     async Task AskGameFolder()
     {
-        // A game found on this PC is offered first, so nobody has to hunt for it
-        if (Doc.Game == null && !AutoScenario.Running && FindInstalledGame() is { } found)
+        // A game found on this PC (the mod manager's first) is offered first, so nobody has to hunt for it
+        if (!AutoScenario.Running && FindInstalledGame() is { } found &&
+            !string.Equals(Doc.Game?.Root, Path.GetFullPath(found), StringComparison.OrdinalIgnoreCase))
         {
             var c0 = new GameFolder(found).Check();
-            var r0 = await Dialogs.Ask(this, "Found RVGL on this PC:\n\n" + c0.Summary + "\n\nUse it?", "Use it", "Pick another folder");
+            var r0 = await Dialogs.Ask(this, "Found RVGL on this PC:\n\n" + c0.Summary + "\n\nUse it?", "Use it", "Pick another folder", "Cancel");
             if (r0 == 0) { UseGame(found, c0); return; }
+            if (r0 == 2) return;
         }
         while (true)
         {
@@ -892,15 +894,27 @@ public sealed partial class MainWindow : Window
     static string? FindInstalledGame()
     {
         var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        var places = new List<string> { Path.Combine(local, "rvmm"), Path.Combine(local, "RVGL") };
-        foreach (var drive in DriveInfo.GetDrives().Where(d => d.DriveType == DriveType.Fixed && d.IsReady).Select(d => d.RootDirectory.FullName))
-            places.AddRange(new[] { "RVGL", "ReVolt", "Re-Volt", Path.Combine("Games", "RVGL"), Path.Combine("Games", "Re-Volt") }.Select(n => Path.Combine(drive, n)));
+        // The mod manager (rvmm) first: its own folder, also when the user folders are on another drive (D:\Users\...)
+        var places = new List<string> { Path.Combine(local, "rvmm") };
+        var drives = DriveInfo.GetDrives().Where(d => d.DriveType == DriveType.Fixed && d.IsReady).Select(d => d.RootDirectory.FullName).ToList();
+        foreach (var drive in drives)
+            try
+            {
+                var users = Path.Combine(drive, "Users");
+                if (Directory.Exists(users))
+                    foreach (var u in Directory.GetDirectories(users))
+                        places.Add(Path.Combine(u, "AppData", "Local", "rvmm"));
+            }
+            catch (Exception) { }
+        places.Add(Path.Combine(local, "RVGL"));
+        foreach (var drive in drives)
+            places.AddRange(new[] { "RVGL", "ReVolt", "Re-Volt", "rvmm", Path.Combine("Games", "RVGL"), Path.Combine("Games", "Re-Volt") }.Select(n => Path.Combine(drive, n)));
         foreach (var pf in new[] { Environment.SpecialFolder.ProgramFilesX86, Environment.SpecialFolder.ProgramFiles })
         {
             var p = Environment.GetFolderPath(pf);
             if (p != "") places.AddRange(new[] { Path.Combine(p, "RVGL"), Path.Combine(p, "Acclaim Entertainment", "Re-Volt"), Path.Combine(p, "Steam", "steamapps", "common", "Re-Volt") });
         }
-        foreach (var p in places)
+        foreach (var p in places.Distinct(StringComparer.OrdinalIgnoreCase))
             try
             {
                 if (!Directory.Exists(p)) continue;

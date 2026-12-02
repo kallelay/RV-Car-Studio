@@ -2,9 +2,13 @@ RV Car Studio 3 is a new car editor for Re-Volt / RVGL, written again from the s
 
 ## Download
 
-- **Windows (64-bit): `RvCarStudio-3.0.4-win-x64.zip`**. Unzip it anywhere and run `RvCarStudio.exe`. Nothing to install.
-- **Linux (64-bit): `RvCarStudio-3.0.4-linux-x64.tar.gz`**. `tar -xzf` it and run `./RvCarStudio`. Tested on Ubuntu 24.04.
-- `RvCarStudio-3.0.4-source.zip`: the source they were built from. `SHA256SUMS.txt`: checksums.
+- **Windows (64-bit): `RvCarStudio-3.0.5-win-x64.zip`**. Unzip it anywhere and run `RvCarStudio.exe`. Nothing to install.
+- **Linux (64-bit): `RvCarStudio-3.0.5-linux-x64.tar.gz`**. `tar -xzf` it and run `./RvCarStudio`. Tested on Ubuntu 24.04.
+- `RvCarStudio-3.0.5-source.zip`: the source they were built from. `SHA256SUMS.txt`: checksums.
+
+## New in 3.0.5
+
+- The mod manager (rvmm) is found by itself: its folder in your user folder, also when the user folders are on another drive (D:\Users\...), then RVGL's usual folders. File > Game folder offers it whenever it isn't the folder in use, and a kept folder that looks wrong leads to it at the start.
 
 ## New in 3.0.4
 

@@ -31,7 +31,7 @@ public static class Sym
         ("Selected", ""), ("Files", ""), ("Properties (RVGL)", ""), ("Properties", ""), ("Model", ""),
         ("Paint", ""), ("Shade", ""), ("Package", ""),
         // Files, Package
-        ("Pick", ""), ("Open the car's folder", ""), ("Open car folder", ""), ("Open Re-Volt folder", ""),
+        ("Pick", ""), ("Open the car's folder", ""), ("Open car folder", ""), ("Open Re-Volt folder", ""), ("Game folder", ""),
         ("Import", ""), ("Install", ""), ("Export", ""), ("Readme", ""), ("Pack as zip", ""),
         ("Carbox maker", ""), ("Quick carbox", ""), ("A picture of my own", ""), ("Make carbox", ""),
         // Properties
