@@ -17,13 +17,18 @@ public sealed class GameFolder
     public readonly string WritableLayer;
     public string CarsDir => Path.Combine(Root, "cars");
 
+    /// <summary>The packlist the layers come from (its name without .txt, as RVGL's -packlist wants it), null if none</summary>
+    public readonly string? PackList;
+
     public GameFolder(string root)
     {
         Root = Path.GetFullPath(root);
         var layers = new List<string>();
         string? writable = null;
-        var list = Path.Combine(Root, "packs", "default.txt");
-        if (File.Exists(list))
+        var list = FindPackList(Root);
+        if (list != null)
+        {
+            PackList = Path.GetFileNameWithoutExtension(list);
             foreach (var raw in File.ReadAllLines(list))
             {
                 var line = raw.Trim();
@@ -35,13 +40,102 @@ public sealed class GameFolder
                 layers.Add(dir);
                 if (star) writable = dir;
             }
+        }
+        else if (Directory.Exists(Path.Combine(Root, "packs")))
+        {
+            // Packs but no packlist (a mod manager that keeps its lists elsewhere): the root, the game's packs, the rest, local last
+            layers.Add(Root);
+            int Rank(string n) => n.ToLowerInvariant() switch { "game_files" => 0, "rvgl_assets" => 1, "soundtrack" => 2, "local" => 9, _ => 5 };
+            foreach (var d in Directory.GetDirectories(Path.Combine(Root, "packs")).OrderBy(d => Rank(Names.File(d))).ThenBy(d => d, StringComparer.OrdinalIgnoreCase))
+                layers.Add(d);
+        }
         if (layers.Count == 0) layers.Add(Root);
         Layers = layers;
         WritableLayer = writable ?? (layers.Count == 1 && layers[0] == Root ? Root : Path.Combine(Root, "packs", "local"));
     }
 
+    /// <summary>RVGL's packlist: packs\default.txt (RVGL), else packlist\default.txt, else the only other list there</summary>
+    static string? FindPackList(string root)
+    {
+        foreach (var sub in new[] { "packs", "packlist", "packlists" })
+        {
+            var dir = Path.Combine(root, sub);
+            if (!Directory.Exists(dir)) continue;
+            var def = Path.Combine(dir, "default.txt");
+            if (File.Exists(def)) return def;
+            var others = Directory.GetFiles(dir, "*.txt").Where(f => !Names.File(f).Equals("sample.txt", StringComparison.OrdinalIgnoreCase)).ToArray();
+            if (others.Length == 1) return others[0];
+        }
+        return null;
+    }
+
     public static bool IsGameFolder(string? p) => !string.IsNullOrEmpty(p) &&
         (Directory.Exists(Path.Combine(p, "cars")) || Directory.Exists(Path.Combine(p, "packs")));
+
+    /// <summary>
+    /// The folder RVGL starts from, whichever folder of it was picked. Today the game is often spread over folders:
+    /// rvgl.exe in one pack (packs\rvgl_win64), the cars in others (packs\game_files, packs\local), a mod manager's root
+    /// above them. Picking any of those (or a cars folder) gives the folder holding "packs"; a classic install stays as it is.
+    /// </summary>
+    public static string Resolve(string picked)
+    {
+        var full = Path.GetFullPath(picked).TrimEnd('\\', '/');
+        var d = full;
+        for (int i = 0; i < 5 && !string.IsNullOrEmpty(d); i++)
+        {
+            if (Directory.Exists(Path.Combine(d, "packs")) && (FindPackList(d) != null || Directory.Exists(Path.Combine(d, "cars")) || i > 0 || HasExe(d) || Directory.GetDirectories(Path.Combine(d, "packs")).Length > 0))
+                return d;
+            var parent = Path.GetDirectoryName(d);
+            if (parent != null && Names.File(parent).Equals("packs", StringComparison.OrdinalIgnoreCase))
+                return Path.GetDirectoryName(parent)!;
+            d = parent!;
+        }
+        // A classic install: "cars" picked instead of the folder above it
+        if (Names.File(full).Equals("cars", StringComparison.OrdinalIgnoreCase) && Path.GetDirectoryName(full) is { } up) return up;
+        return full;
+    }
+
+    static readonly string[] ExeNames = { "rvgl.exe", "rvgl", "rvgl.64", "rvgl.32", "rvgl.arm64", "revolt.exe" };
+    static bool HasExe(string dir) => ExeNames.Any(n => File.Exists(Path.Combine(dir, n)));
+
+    /// <summary>The game's program: in the root (classic, RVGL's own installer) or in a pack (packs\rvgl_win64)</summary>
+    public string? FindExe()
+    {
+        foreach (var dir in new[] { Root }.Concat(Layers.Reverse()).Concat(Directory.Exists(Path.Combine(Root, "packs")) ? Directory.GetDirectories(Path.Combine(Root, "packs")) : Array.Empty<string>()))
+        {
+            foreach (var n in ExeNames)
+            {
+                var p = Path.Combine(dir, n);
+                if (File.Exists(p)) return p;
+            }
+            var app = Path.Combine(dir, "RVGL.app", "Contents", "MacOS", "RVGL");
+            if (File.Exists(app)) return app;
+        }
+        return null;
+    }
+
+    /// <summary>What's found in this folder: Problems mean it can't be used, Warnings that it may be the wrong one</summary>
+    public GameCheck Check()
+    {
+        var problems = new List<string>();
+        var warnings = new List<string>();
+        int cars = 0, stock = 0;
+        foreach (var f in CarFolders())
+            if (Find("cars\\" + f + "\\parameters.txt") != null) { cars++; if (IsStock(f)) stock++; }
+        var exe = FindExe();
+        if (cars == 0) problems.Add("No cars here: no folder with a parameters.txt in any 'cars' folder.");
+        if (exe == null) warnings.Add("No rvgl.exe (or revolt.exe) found here or in its packs: this may not be the game's folder, and Test run won't work.");
+        if (cars > 0 && stock == 0) warnings.Add("None of the game's own cars is here: this looks like a mod folder (like packs\\local) rather than the game.");
+        if (Find("cars\\misc\\aerial.m") == null && Find("models\\aerial.m") == null && cars > 0)
+            warnings.Add("The game's shared files (cars\\misc) aren't here: aerials and some wheels won't show.");
+        var where = Layers.Count > 1 ? string.Join(", ", Layers.Select(l => l == Root ? "(the folder itself)" : Names.File(l))) : "";
+        var summary = "Game folder: " + Root +
+                      "\nRVGL: " + (exe ?? "not found") +
+                      (where != "" ? "\nRead from: " + where + (PackList != null ? "  (packlist " + PackList + ")" : "") : "") +
+                      "\nCars: " + cars + " (" + stock + " of the game's own)" +
+                      "\nYour changes go to: " + WritableLayer;
+        return new GameCheck(problems.Count == 0, problems, warnings, summary);
+    }
 
     static readonly string[] Stock =
     {
@@ -172,6 +266,8 @@ public sealed class GameFolder
 }
 
 public sealed record CarEntry(string Folder, string Name, bool Stock);
+
+public sealed record GameCheck(bool Usable, IReadOnlyList<string> Problems, IReadOnlyList<string> Warnings, string Summary);
 
 public sealed class Car
 {

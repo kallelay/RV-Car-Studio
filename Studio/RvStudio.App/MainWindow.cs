@@ -110,7 +110,22 @@ public sealed partial class MainWindow : Window
         HookInstallDrop();
 
         var startPath = rvPath ?? Settings.RvPath;
-        if (GameFolder.IsGameFolder(startPath)) OpenGame(startPath!);
+        GameCheck? startCheck = null;
+        if (GameFolder.IsGameFolder(startPath))
+            try { startPath = GameFolder.Resolve(startPath!); startCheck = new GameFolder(startPath).Check(); } catch (Exception) { }
+        if (startCheck is { Usable: true })
+        {
+            OpenGame(startPath!);
+            // The folder kept from last time doesn't look like the game: say so once, at the start
+            if (startCheck.Warnings.Count > 0 && !AutoScenario.Running)
+                Opened += async (_, _) =>
+                {
+                    var r = await Dialogs.Ask(this, "The game folder may not be the right one:\n\n• " + string.Join("\n• ", startCheck.Warnings) + "\n\n" + startCheck.Summary,
+                        "Pick another folder", "Keep it");
+                    if (r == 0) await AskGameFolder();
+                };
+            else Say(startCheck.Summary.Replace("\n", "   "));
+        }
         else Opened += async (_, _) => await AskGameFolder();
         Opened += (_, _) => OfferToursOnce();
         if (AutoSave) SetAutoSave(true);
@@ -826,14 +841,74 @@ public sealed partial class MainWindow : Window
 
     // --------------------------- Opening ---------------------------
 
+    /// <summary>
+    /// Asks for the game folder. Any folder of the game will do: RVGL's own, a pack, its cars folder, the mod manager's
+    /// folder; it's turned into the folder RVGL starts from, and checked. A folder without cars isn't taken, and one that
+    /// doesn't look like the game (no rvgl.exe, none of the game's cars) is only taken after saying so.
+    /// </summary>
     async Task AskGameFolder()
     {
-        var picked = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = "Your Re-Volt folder, the one holding 'cars'", AllowMultiple = false });
-        var path = picked.FirstOrDefault()?.TryGetLocalPath();
-        if (path == null) return;
-        if (!GameFolder.IsGameFolder(path)) { Say("That folder has no 'cars' folder inside"); return; }
-        Settings.RvPath = path;
-        OpenGame(path);
+        // A game found on this PC is offered first, so nobody has to hunt for it
+        if (Doc.Game == null && !AutoScenario.Running && FindInstalledGame() is { } found)
+        {
+            var c0 = new GameFolder(found).Check();
+            var r0 = await Dialogs.Ask(this, "Found RVGL on this PC:\n\n" + c0.Summary + "\n\nUse it?", "Use it", "Pick another folder");
+            if (r0 == 0) { UseGame(found, c0); return; }
+        }
+        while (true)
+        {
+            var picked = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = "Your RVGL / Re-Volt folder (the one with rvgl.exe, or the mod manager's folder)", AllowMultiple = false });
+            var path = picked.FirstOrDefault()?.TryGetLocalPath();
+            if (path == null) return;
+            var root = GameFolder.Resolve(path);
+            var c = new GameFolder(root).Check();
+            if (!c.Usable)
+            {
+                var r = await Dialogs.Ask(this, "That isn't the game's folder.\n\n" + string.Join("\n", c.Problems) + "\n\nLooked in: " + root +
+                    "\n\nPick the folder with rvgl.exe in it, or, with the mod manager, its folder (the one holding 'packs').", "Pick another folder", "Cancel");
+                if (r == 0) continue;
+                return;
+            }
+            if (c.Warnings.Count > 0)
+            {
+                var r = await Dialogs.Ask(this, "This folder may not be the right one:\n\n• " + string.Join("\n• ", c.Warnings) + "\n\n" + c.Summary,
+                    "Pick another folder", "Use it anyway", "Cancel");
+                if (r == 0) continue;
+                if (r == 2) return;
+            }
+            UseGame(root, c);
+            return;
+        }
+    }
+
+    void UseGame(string root, GameCheck c)
+    {
+        Settings.RvPath = root;
+        OpenGame(root);
+        Say(c.Summary.Replace("\n", "   "));
+    }
+
+    /// <summary>Where RVGL usually is: its installer's folders, the mod manager's, the old game's</summary>
+    static string? FindInstalledGame()
+    {
+        var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        var places = new List<string> { Path.Combine(local, "rvmm"), Path.Combine(local, "RVGL") };
+        foreach (var drive in DriveInfo.GetDrives().Where(d => d.DriveType == DriveType.Fixed && d.IsReady).Select(d => d.RootDirectory.FullName))
+            places.AddRange(new[] { "RVGL", "ReVolt", "Re-Volt", Path.Combine("Games", "RVGL"), Path.Combine("Games", "Re-Volt") }.Select(n => Path.Combine(drive, n)));
+        foreach (var pf in new[] { Environment.SpecialFolder.ProgramFilesX86, Environment.SpecialFolder.ProgramFiles })
+        {
+            var p = Environment.GetFolderPath(pf);
+            if (p != "") places.AddRange(new[] { Path.Combine(p, "RVGL"), Path.Combine(p, "Acclaim Entertainment", "Re-Volt"), Path.Combine(p, "Steam", "steamapps", "common", "Re-Volt") });
+        }
+        foreach (var p in places)
+            try
+            {
+                if (!Directory.Exists(p)) continue;
+                var c = new GameFolder(p).Check();
+                if (c.Usable && c.Warnings.Count == 0) return p;
+            }
+            catch (Exception) { }
+        return null;
     }
 
     public void OpenGame(string path)

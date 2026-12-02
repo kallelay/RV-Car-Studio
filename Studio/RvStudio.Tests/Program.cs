@@ -626,6 +626,67 @@ void Packs()
     finally { Directory.Delete(dir, true); }
 }
 
+// The game spread over folders, as RVGL's installer and the mod manager lay it out: rvgl.exe in one pack, the cars in
+// others. Whichever of them is picked, the folder RVGL starts from comes out, and a wrong folder is said to be wrong.
+void SpreadGame()
+{
+    var dir = Path.Combine(Path.GetTempPath(), "rvs_spread_" + Guid.NewGuid().ToString("N"));
+    void Put(string rel, string text)
+    {
+        var p = Path.Combine(dir, rel.Replace('\\', Path.DirectorySeparatorChar));
+        Directory.CreateDirectory(Path.GetDirectoryName(p)!);
+        File.WriteAllText(p, text);
+    }
+    var car = "{\r\nName \"X\"\r\n}\r\n";
+    // the mod manager's root: no cars of its own, a packlist, rvgl.exe in a pack
+    Put("mm\\packs\\default.txt", "\"default\"\n\"game_files\"\n\"rvgl_assets\"\n\"rvgl_win64\"\n\"local\" *\n");
+    Put("mm\\packs\\rvgl_win64\\rvgl.exe", "");
+    Put("mm\\packs\\game_files\\cars\\toyeca\\parameters.txt", car);
+    Put("mm\\packs\\rvgl_assets\\cars\\misc\\aerial.m", "");
+    Put("mm\\packs\\local\\cars\\mycar\\parameters.txt", car);
+    // a classic install
+    Put("old\\revolt.exe", "");
+    Put("old\\cars\\rc\\parameters.txt", car);
+    Put("old\\cars\\misc\\aerial.m", "");
+    // packs but no packlist
+    Put("nolist\\packs\\game_files\\cars\\amw\\parameters.txt", car);
+    Put("nolist\\packs\\rvgl_win64\\rvgl.exe", "");
+    Put("nolist\\packs\\game_files\\cars\\misc\\aerial.m", "");
+    // just somewhere
+    Put("random\\notes.txt", "");
+    string P(string rel) => Path.Combine(dir, rel.Replace('\\', Path.DirectorySeparatorChar));
+    try
+    {
+        var mm = P("mm");
+        foreach (var pick in new[] { "mm", "mm\\packs", "mm\\packs\\rvgl_win64", "mm\\packs\\local", "mm\\packs\\local\\cars", "mm\\packs\\game_files\\cars\\toyeca" })
+            Check(GameFolder.Resolve(P(pick)) == mm, "resolve " + pick + " -> " + GameFolder.Resolve(P(pick)));
+        var g = new GameFolder(mm);
+        Check(g.PackList == "default" && g.FindExe() == P("mm\\packs\\rvgl_win64\\rvgl.exe"), "rvgl.exe found in its pack");
+        var c = g.Check();
+        Check(c.Usable && c.Warnings.Count == 0, "mod manager folder is fine: " + string.Join(" | ", c.Warnings));
+        var cmd = new TestRun(g, P("pref")).Command(false);
+        var args = cmd.ArgumentList.ToList();
+        int bi = args.IndexOf("-basepath"), pi = args.IndexOf("-packlist");
+        Check(bi >= 0 && args[bi + 1] == mm && pi >= 0 && args[pi + 1] == "default", "started with -basepath and -packlist: " + string.Join(" ", args));
+
+        Check(GameFolder.Resolve(P("old\\cars")) == P("old") && GameFolder.Resolve(P("old")) == P("old"), "classic install, cars picked");
+        var old = new GameFolder(P("old"));
+        var oc = old.Check();
+        Check(oc.Usable && oc.Warnings.Count == 0 && !new TestRun(old, P("pref")).Command(false).ArgumentList.Contains("-basepath"), "classic install: fine, no -basepath");
+
+        var nl = new GameFolder(GameFolder.Resolve(P("nolist\\packs\\game_files")));
+        var nc = nl.Check();
+        Check(nl.Root == P("nolist") && nl.Layers.Count == 3 && nc.Usable && nc.Warnings.Count == 0, "packs without a packlist: " + string.Join(" | ", nl.Layers));
+
+        // only the mod folder, as if packs\local were the game: usable but warned about
+        var lc = new GameFolder(P("mm\\packs\\local")).Check();
+        Check(lc.Usable && lc.Warnings.Count >= 2, "a mod folder alone is warned about: " + lc.Warnings.Count);
+        var rc = new GameFolder(GameFolder.Resolve(P("random"))).Check();
+        Check(!rc.Usable && rc.Problems.Count == 1, "a random folder isn't taken");
+    }
+    finally { Directory.Delete(dir, true); }
+}
+
 void NewTools(CarData rc, Hull? hull)
 {
     // ---- The calculator against the physics ----
@@ -1179,6 +1240,7 @@ void Fit()
 
 Parser();
 Packs();
+SpreadGame();
 ReadmeTests();
 FileCheckTests();
 TexToolTests();

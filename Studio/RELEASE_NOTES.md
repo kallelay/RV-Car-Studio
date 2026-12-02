@@ -2,9 +2,16 @@ RV Car Studio 3 is a new car editor for Re-Volt / RVGL, written again from the s
 
 ## Download
 
-- **Windows (64-bit): `RvCarStudio-3.0.3-win-x64.zip`**. Unzip it anywhere and run `RvCarStudio.exe`. Nothing to install.
-- **Linux (64-bit): `RvCarStudio-3.0.3-linux-x64.tar.gz`**. `tar -xzf` it and run `./RvCarStudio`. Tested on Ubuntu 24.04.
-- `RvCarStudio-3.0.3-source.zip`: the source they were built from. `SHA256SUMS.txt`: checksums.
+- **Windows (64-bit): `RvCarStudio-3.0.4-win-x64.zip`**. Unzip it anywhere and run `RvCarStudio.exe`. Nothing to install.
+- **Linux (64-bit): `RvCarStudio-3.0.4-linux-x64.tar.gz`**. `tar -xzf` it and run `./RvCarStudio`. Tested on Ubuntu 24.04.
+- `RvCarStudio-3.0.4-source.zip`: the source they were built from. `SHA256SUMS.txt`: checksums.
+
+## New in 3.0.4
+
+- The game folder: today RVGL is often spread over folders (rvgl.exe in one, the cars in others, the mod manager's folder above them). Pick any of them and Car Studio finds the folder RVGL starts from, reads every pack in its packlist, and finds rvgl.exe in its pack.
+- A wrong folder is said to be wrong: a folder without cars isn't taken, and one without rvgl.exe or without any of the game's own cars (a mod folder like packs\local) is only taken after asking. A folder kept from last time that looks wrong is pointed out at the start.
+- The first time, an RVGL found on the PC (the mod manager's, RVGL's installer's, the usual folders) is offered before the folder picker.
+- Test run with rvgl.exe in a pack: started with -basepath and -packlist, the way the mod manager starts it.
 
 ## New in 3.0.3
 
@@ -21,7 +28,7 @@ RV Car Studio 3 is a new car editor for Re-Volt / RVGL, written again from the s
 - A Linux version. File names with the game's backslashes are read right there, so installing cars and exporting .obj work too.
 - Full documentation with pictures, in the download: Help > Documentation.
 
-It asks for your RVGL folder the first time. Your own folder's `cars` are used; the game's own files are never overwritten: changes to a stock car go to `packs\local`.
+It asks for your RVGL folder the first time (any folder of it will do, also the mod manager's). Your own folder's `cars` are used; the game's own files are never overwritten: changes to a stock car go to `packs\local`.
 
 ## What's in it
 

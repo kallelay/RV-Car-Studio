@@ -22,16 +22,7 @@ public sealed class TestRun
         PrefPath = prefPath ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "RvCarStudio", "rvgl-test");
     }
 
-    public string? FindExe()
-    {
-        foreach (var n in new[] { "rvgl.exe", "rvgl", "rvgl.64", "rvgl.32", "rvgl.arm64", "revolt.exe" })
-        {
-            var p = Path.Combine(Game.Root, n);
-            if (File.Exists(p)) return p;
-        }
-        var app = Path.Combine(Game.Root, "RVGL.app", "Contents", "MacOS", "RVGL");
-        return File.Exists(app) ? app : null;
-    }
+    public string? FindExe() => Game.FindExe();
 
     public IEnumerable<(string Folder, string Name)> Levels()
     {
@@ -99,6 +90,12 @@ public sealed class TestRun
     {
         var exe = FindExe() ?? throw new FileNotFoundException("No RVGL in " + Game.Root);
         var info = new ProcessStartInfo(exe) { WorkingDirectory = Game.Root, UseShellExecute = false };
+        // rvgl.exe in a pack (packs\rvgl_win64, as the mod manager has it): tell it where the game is and which packlist
+        if (!string.Equals(Path.GetDirectoryName(exe), Game.Root, StringComparison.OrdinalIgnoreCase))
+        {
+            info.ArgumentList.Add("-basepath"); info.ArgumentList.Add(Game.Root);
+            if (Game.PackList != null) { info.ArgumentList.Add("-packlist"); info.ArgumentList.Add(Game.PackList); }
+        }
         foreach (var a in new[] { "-prefpath", PrefPath, "-profile", Profile, "-nointro", "-sload" }) info.ArgumentList.Add(a);
         if (window) { info.ArgumentList.Add("-window"); info.ArgumentList.Add(w.ToString()); info.ArgumentList.Add(h.ToString()); }
         if (dev) info.ArgumentList.Add("-dev"); // Ctrl+R reloads the car, Calc Car Stats in Start Race
