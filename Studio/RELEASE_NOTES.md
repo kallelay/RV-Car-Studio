@@ -2,12 +2,18 @@ RV Car Studio 3 is a new car editor for Re-Volt / RVGL, written again from the s
 
 ## Download
 
-- **Windows (64-bit): `RvCarStudio-3.0.5-win-x64.zip`**. Unzip it anywhere and run `RvCarStudio.exe`. Nothing to install.
+- **Windows, installer: `RvCarStudio-3.0.5-win-x64-setup.exe`**. For your user only, no admin rights needed.
+- **Windows, zip: `RvCarStudio-3.0.5-win-x64.zip`**. Unzip it anywhere and run `RvCarStudio.exe`. Nothing to install.
 - **Linux (64-bit): `RvCarStudio-3.0.5-linux-x64.tar.gz`**. `tar -xzf` it and run `./RvCarStudio`. Tested on Ubuntu 24.04.
 - `RvCarStudio-3.0.5-source.zip`: the source they were built from. `SHA256SUMS.txt`: checksums.
 
 ## New in 3.0.5
 
+- Shade tab: paint the corner colours by hand, on the car in the 3D view: darken, lighten, tint, colour and soften. Auto shade first, then touch it up.
+- The same for see-through (vertex alpha): clearer, more solid, soften. The polygons' translucent mark is set and taken away by itself.
+- An exact colour or see-through, or a fade from top to bottom, front to back or left to right: on a whole part, or on picked vertices.
+- The view can show only the corner colours, or only the see-through.
+- Windows: an installer too, for your user only.
 - The mod manager (rvmm) is found by itself: its folder in your user folder, also when the user folders are on another drive (D:\Users\...), then RVGL's usual folders. File > Game folder offers it whenever it isn't the folder in use, and a kept folder that looks wrong leads to it at the start.
 
 ## New in 3.0.4

@@ -102,6 +102,28 @@ public static partial class AutoScenario
             await Page(w.ShadeTabIndex, "shade");
             w.SetShadeView(ShadeMode.Textured);
 
+            // Corner colours painted by hand
+            d.Select(new Selection(SelKind.Body));
+            Turn(-38, 26, 0.62f);
+            d.SetBrush(CornerBrush.Tint);
+            d.BrushInk = 0x2F7BFF; w.CornerInk.SetValue(Avalonia.Media.Color.FromUInt32(0xFF2F7BFF));
+            w.BrushSizeSlider.Value = 12; w.BrushStrengthSlider.Value = 1;
+            await Wait(200);
+            var roof = w.View.ScreenOf(new System.Numerics.Vector3(0, d.Model(d.D!.BodyModel)!.Min.Y, 0) + d.D.BodyOffset)!.Value;
+            Avalonia.Point At(int i) => new(roof.X - 150 + i * 14, roof.Y + 75 - i * 5);
+            w.View.MoveTo(At(0));
+            w.View.PressLeft(At(0));
+            for (int i = 1; i <= 16; i++) { w.View.MoveTo(At(i)); await Wait(15); }
+            w.View.ReleaseAt(At(16));
+            await Page(w.ShadeTabIndex, "corners", "Paint by hand");
+            w.SetShadeView(ShadeMode.VertexColours);
+            await Shot("corners_only");
+            w.SetShadeView(ShadeMode.Textured);
+            d.SetBrush(null);
+            d.Undo();
+            d.Select(new Selection(SelKind.None));
+            Turn(-38, 16, 0.75f);
+
             // Package, carbox, readme
             await Page(w.PackageTabIndex, "package");
             var cb = new CarboxWindow(w, d);

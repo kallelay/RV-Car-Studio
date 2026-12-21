@@ -55,7 +55,7 @@ public sealed partial class Doc
     public float Snap = 0.5f;
     public GizmoTool Tool = GizmoTool.Move;
 
-    sealed record UndoState(string Label, CarData Data, List<(Prm Model, PrmVertex[] Verts, byte[]? Lods, short[] Faces, float[] Uvs)> Models, Hull? Hull, bool HullDirty);
+    sealed record UndoState(string Label, CarData Data, List<(Prm Model, PrmVertex[] Verts, byte[]? Lods, short[] Faces, float[] Uvs, (uint[] Colours, FaceFlags[] Flags)? Paint)> Models, Hull? Hull, bool HullDirty);
 
     /// <summary>The collision hull, as it will be saved</summary>
     public Hull? Hull;
@@ -210,6 +210,8 @@ public sealed partial class Doc
         Car = new Car(game, folder);
         VertexMode = false;
         PickedVerts.Clear();
+        ForgetStroke();
+        SetBrush(null);
         ReloadModels();
         undo.Clear(); redo.Clear();
         Sel = new Selection(SelKind.Body);
@@ -335,16 +337,17 @@ public sealed partial class Doc
     void Step(Stack<UndoState> from, Stack<UndoState> to)
     {
         var s = from.Pop();
-        to.Push(new UndoState(s.Label, Car!.Data, s.Models.Select(m => (m.Model, m.Model.Verts, m.Model.OtherLods, m.Model.FaceIndices(), UvKit.Copy(m.Model))).ToList(), HullCopy(), HullDirty));
+        to.Push(new UndoState(s.Label, Car!.Data, s.Models.Select(m => (m.Model, m.Model.Verts, m.Model.OtherLods, m.Model.FaceIndices(), UvKit.Copy(m.Model), m.Paint != null ? PaintOf(m.Model) : ((uint[], FaceFlags[])?)null)).ToList(), HullCopy(), HullDirty));
         Car.Data = s.Data;
         Hull = s.Hull;
         HullDirty = s.HullDirty;
-        foreach (var (m, v, l, faces, uvs) in s.Models)
+        foreach (var (m, v, l, faces, uvs, paint) in s.Models)
         {
             m.Verts = v;
             m.OtherLods = l;
             m.SetFaceIndices(faces);
             UvKit.Paste(m, uvs);
+            if (paint is { } pt) PutPaint(m, pt);
             m.ComputeBounds();
         }
         if (s.Models.Count > 0) ModelVersion++;
@@ -825,11 +828,11 @@ public sealed partial class Doc
     }
 
     // Vertices are shared by the parts that use a model: keep what undo needs, once per gesture
-    void Remember(string label, Prm m)
+    void Remember(string label, Prm m, bool paint = false)
     {
         var top = undo.Count > 0 ? undo.Peek() : null;
         if (top == null || top.Label != label) return;
-        if (!top.Models.Any(x => x.Model == m)) top.Models.Add((m, m.Verts, m.OtherLods, m.FaceIndices(), UvKit.Copy(m)));
+        if (!top.Models.Any(x => x.Model == m)) top.Models.Add((m, m.Verts, m.OtherLods, m.FaceIndices(), UvKit.Copy(m), paint ? PaintOf(m) : null));
     }
 
     /// <summary>Turn the model of what's selected around its origin. Stays in memory until Save</summary>

@@ -12,7 +12,7 @@ using Vec2 = System.Numerics.Vector2;
 namespace RvStudio.App;
 
 public enum ViewMode { Perspective, Top, Front, Side }
-public enum ShadeMode { Textured, VertexColours, Clay }
+public enum ShadeMode { Textured, VertexColours, Clay, Alpha }
 
 [StructLayout(LayoutKind.Sequential)]
 struct MeshVertex
@@ -68,7 +68,7 @@ sealed class Frame
 }
 
 /// <summary>The 3D view, its camera and the mouse tools on it. Works in the game's coordinates: Y down, Z forward</summary>
-public sealed class Viewport : OpenGlControlBase, Avalonia.Rendering.ICustomHitTest
+public sealed partial class Viewport : OpenGlControlBase, Avalonia.Rendering.ICustomHitTest
 {
     readonly Doc doc;
     GL? gl;
@@ -296,7 +296,7 @@ public sealed class Viewport : OpenGlControlBase, Avalonia.Rendering.ICustomHitT
 
     // --------------------------- Mouse ---------------------------
 
-    enum Drag { None, Orbit, Pan, Axis, Free, Turn, Size, VertexBox }
+    enum Drag { None, Orbit, Pan, Axis, Free, Turn, Size, VertexBox, Brush }
     Drag drag;
     Point dragLast, dragStart;
     Vector3 dragAxis, accumulated;
@@ -323,7 +323,7 @@ public sealed class Viewport : OpenGlControlBase, Avalonia.Rendering.ICustomHitT
 
     int HitGizmo(Point pos)
     {
-        if (doc.Sim != null || doc.Anchor(doc.Sel) is not { } a) return -1;
+        if (doc.Sim != null || doc.Brush != null || doc.Anchor(doc.Sel) is not { } a) return -1;
         var vp = UiViewProj();
         if (!Project(a, vp, out var s0)) return -1;
         var mouse = new Vec2((float)pos.X, (float)pos.Y);
@@ -375,7 +375,7 @@ public sealed class Viewport : OpenGlControlBase, Avalonia.Rendering.ICustomHitT
         if (props.IsMiddleButtonPressed) { drag = Drag.Pan; return; }
         if (!props.IsLeftButtonPressed) return;
         if (e.KeyModifiers.HasFlag(KeyModifiers.Alt)) { drag = Drag.Orbit; return; }
-        if (e.ClickCount == 2 && doc.Sim == null && !doc.VertexMode) { DoubleClickAt(pt.Position); return; }
+        if (e.ClickCount == 2 && doc.Sim == null && !doc.VertexMode && doc.Brush == null) { DoubleClickAt(pt.Position); return; }
         pressMods = e.KeyModifiers;
         PressLeft(pt.Position);
     }
@@ -440,6 +440,7 @@ public sealed class Viewport : OpenGlControlBase, Avalonia.Rendering.ICustomHitT
     public void PressLeft(Point pos)
     {
         BeginGesture(pos);
+        if (doc.Brush != null && doc.Sim == null && BrushPress(pos)) return;
         int g = HitGizmo(pos);
         LastHandle = g;
         LastPress = pos;
@@ -563,6 +564,9 @@ public sealed class Viewport : OpenGlControlBase, Avalonia.Rendering.ICustomHitT
 
         switch (drag)
         {
+            case Drag.Brush:
+                BrushMove(p);
+                return;
             case Drag.VertexBox:
                 if (movedOnce) BoxChanged?.Invoke(new Rect(dragStart, p).Normalize());
                 return;
@@ -629,6 +633,7 @@ public sealed class Viewport : OpenGlControlBase, Avalonia.Rendering.ICustomHitT
     void Hover(Point p)
     {
         if (doc.Sim != null || doc.D == null) return;
+        if (doc.Brush != null) { BrushHover(p); return; }
         bool handle = HitGizmo(p) >= 0;
         var over = handle ? doc.Sel : PickPart(p);
         Cursor = handle || over.Kind != SelKind.None ? new Cursor(StandardCursorType.Hand) : Cursor.Default;
@@ -653,8 +658,10 @@ public sealed class Viewport : OpenGlControlBase, Avalonia.Rendering.ICustomHitT
     {
         base.OnPointerExited(e);
         if (drag != Drag.None || entering || armed) return;
+        brushAt = null;
         SetHover(new Selection(SelKind.None));
         ShowTip(null);
+        if (doc.Brush != null) Redraw();
     }
 
     // --------------------------- Amounts: shown during a drag, or typed ---------------------------
@@ -953,6 +960,13 @@ public sealed class Viewport : OpenGlControlBase, Avalonia.Rendering.ICustomHitT
 
     public void ReleaseAt(Point p, bool left = true)
     {
+        if (drag == Drag.Brush)
+        {
+            drag = Drag.None;
+            doc.EndStroke();
+            Redraw();
+            return;
+        }
         if (drag == Drag.VertexBox)
         {
             BoxChanged?.Invoke(null);
@@ -999,6 +1013,7 @@ public sealed class Viewport : OpenGlControlBase, Avalonia.Rendering.ICustomHitT
 
     protected override void OnPointerWheelChanged(PointerWheelEventArgs e)
     {
+        if (doc.Brush != null && e.KeyModifiers.HasFlag(KeyModifiers.Control)) { BrushResize(e.Delta.Y > 0 ? 1.15f : 1 / 1.15f); return; }
         Distance = Math.Clamp(Distance * (e.Delta.Y > 0 ? 0.9f : 1.11f), 8, 8000);
         if (armed && !entering) { armed = false; ShowTip(null); }
         Redraw();
@@ -1177,6 +1192,7 @@ public sealed class Viewport : OpenGlControlBase, Avalonia.Rendering.ICustomHitT
         }
 
         if (doc.VertexMode && sim == null) AddVertices(f);
+        if (doc.Brush != null && sim == null) AddBrush(f);
 
         if (ShowTravel)
         {
@@ -1221,7 +1237,7 @@ public sealed class Viewport : OpenGlControlBase, Avalonia.Rendering.ICustomHitT
         }
 
         // Gizmo on what's selected
-        if (doc.Anchor(doc.Sel) is { } a2)
+        if (doc.Brush == null && doc.Anchor(doc.Sel) is { } a2)
         {
             float h = HandleLength;
             uint[] cols = Look.LightView ? new[] { Rgba(210, 40, 40), Rgba(20, 150, 40), Rgba(30, 90, 230) } : new[] { Rgba(240, 80, 80), Rgba(90, 220, 90), Rgba(90, 150, 255) };
@@ -1515,6 +1531,10 @@ void main() {
   }
   if (uMode == 5) { // floor
     fragColor = uTint;
+    return;
+  }
+  if (uMode == 6) { // how solid each corner is: white solid, black clear
+    fragColor = vec4(vec3(vColor.a), 1.0);
     return;
   }
   vec4 t = texture(uTex, vUv);
@@ -1823,7 +1843,7 @@ void main() { fragColor = uOverride.a > 0.0 ? uOverride : vColor; }";
 
         void Pass(int pass, PartView only = PartView.Solid)
         {
-            g.Uniform1(uMode, f.Shade switch { ShadeMode.VertexColours => 1, ShadeMode.Clay => 2, _ => 0 });
+            g.Uniform1(uMode, f.Shade switch { ShadeMode.VertexColours => 1, ShadeMode.Clay => 2, ShadeMode.Alpha => 6, _ => 0 });
             foreach (var it in f.Items)
             {
                 if (it.View != only) continue;
@@ -1866,10 +1886,10 @@ void main() { fragColor = uOverride.a > 0.0 ? uOverride : vColor; }";
         }
 
         g.Enable(EnableCap.Blend);
-        g.DepthMask(false);
+        g.DepthMask(f.Shade == ShadeMode.Alpha); // there every polygon is drawn solid, in how solid it is
         g.BlendFunc(BlendingFactor.SrcAlpha, BlendingFactor.OneMinusSrcAlpha);
         Pass(1);
-        g.BlendFunc(BlendingFactor.SrcAlpha, BlendingFactor.One);
+        if (f.Shade != ShadeMode.Alpha) g.BlendFunc(BlendingFactor.SrcAlpha, BlendingFactor.One);
         Pass(2);
         g.DepthMask(true);
         g.BlendFunc(BlendingFactor.SrcAlpha, BlendingFactor.OneMinusSrcAlpha);

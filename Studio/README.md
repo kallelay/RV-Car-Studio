@@ -58,6 +58,17 @@ Each polygon stores a colour per corner, so shading can look faceted or smooth o
   faceted, or the model's normals).
 - It shows as you move them, and a full-quality bake takes a fraction of a second.
 
+Paint by hand (*Shade > Paint by hand*), on the car in the 3D view:
+- *Colour brushes*: Darken, Lighten, Tint (keeps the light and dark), Colour, Soften. Yellow dots show the corners the brush reaches.
+- *See-through brushes*: See-through, Solid, Soften. A polygon's translucent mark is set when a corner gets clearer, and taken
+  away when all of them are solid again: without it the game ignores the see-through.
+- *Keys*: Ctrl is the opposite, Shift softens, Ctrl+wheel or `[` `]` change the size, Esc puts the brush down (or takes back the stroke
+  being made). Drag beside the car, or with the right button, to turn the view.
+- *Exact*: one colour, one amount of see-through, or a fade (top to bottom, front to back, left to right) of brightness, colour or
+  see-through. On the whole part, or on the picked vertices only (Tab), or only polygons with all their corners picked.
+- *Show*: as in the game, only the corner colours, or only the see-through (white is solid, black can't be seen).
+- A stroke keeps to the part it began on and is one undo step. The farther LODs get the same. Files other cars use are asked about first.
+
 Normals are separate: the game takes reflections and its moving lights from them. A vertex holds one normal, so sharp edges need
 two vertices in one place. Rewrite the normals offers smooth, by angle or by faces, and says how many vertices it took. Show has Vertex normals.
 
@@ -173,4 +184,5 @@ Saving tests write: use a copy of the Re-Volt folder.
     dotnet run --project RvStudio.Tests -- write <copy>          saving, new car, rename, tools
     dotnet run --project RvStudio.Tests -- fit   "D:\ReVolt"     the simulator against stock cars
     RvCarStudio -rvpath <copy> --auto <folder for pictures>      the real window: every car, tab, tool, mouse on the view, drive
+    RvCarStudio -rvpath <copy> --corners <folder for pictures>   only painting corner colours and see-through
     RvCarStudio -rvpath <folder> --look <folder for pictures>    only the looks: every page, dialog and menu in Dark and Light

@@ -1145,6 +1145,64 @@ void DevKit()
 }
 
 // UV and texture tools on a stock body, in memory: nothing is written
+// Painting corner colours and see-through, on every car's models, in memory only
+void CornersByHand()
+{
+    int models = 0, bad = 0, clock = Environment.TickCount;
+    void Expect(bool ok, string what) { if (!ok && ++bad <= 10) Console.WriteLine("  corners: " + what); }
+    foreach (var file in game.ListCars().SelectMany(e => { try { return new Car(game, e.Folder).Data.Models.Select(x => game.Find(x)).OfType<string>(); } catch { return Array.Empty<string>(); } }).Distinct().ToList())
+    {
+        Prm m;
+        try { m = Prm.Load(file); } catch { continue; }
+        if (m.Faces.Length == 0) continue;
+        models++;
+        var name = Path.GetFileName(Path.GetDirectoryName(file)) + "/" + Path.GetFileName(file);
+        uint[] Colours() => m.Faces.SelectMany(f => f.Colors).ToArray();
+        FaceFlags[] Flags() => m.Faces.Select(f => f.Flags).ToArray();
+        var c0 = Colours(); var f0 = Flags();
+        var p = new CornerPaint(m);
+        var f1 = m.Faces[m.Faces.Length / 2];
+        var dab = new CornerDab(m.Verts[f1.V0].Pos, p.Normal(m.Faces.Length / 2), 8, 0.5f, CornerBrush.Darken, 0x00FF00);
+
+        // Colour brushes: never the alpha, never the marks; darker is darker
+        p.Dab(dab);
+        var c1 = Colours();
+        Expect(c0.Zip(c1).All(x => x.First >> 24 == x.Second >> 24 && (x.Second & 255) <= (x.First & 255)) && Flags().SequenceEqual(f0), name + ": darken");
+        foreach (var b in new[] { CornerBrush.Lighten, CornerBrush.Tint, CornerBrush.Colour, CornerBrush.Soften }) p.Dab(dab with { Brush = b });
+        Expect(Colours().Zip(c0).All(x => x.First >> 24 == x.Second >> 24) && Flags().SequenceEqual(f0), name + ": colour brushes leave the see-through alone");
+
+        // What has nothing to change stays as it is, marks and all: a solid brush on a solid model, glass whose corners are solid
+        var solid = m.Faces.Select(f => Enumerable.Range(0, f.Corners).All(k => CornerPaint.AlphaOf(f, k) == 255)).ToArray();
+        var f2 = Flags(); var c2 = Colours();
+        p.Dab(dab with { Brush = CornerBrush.Solider });
+        Expect(Enumerable.Range(0, m.Faces.Length).Where(i => solid[i]).All(i => m.Faces[i].Flags == f2[i] && m.Faces[i].Colors.SequenceEqual(c2.Skip(i * 4).Take(4))), name + ": solid stays untouched");
+
+        // See-through: the mark follows, and the corners nobody painted are solid, whatever the file held
+        p.Dab(dab with { Brush = CornerBrush.Clearer });
+        for (int i = 0; i < m.Faces.Length; i++)
+            if ((f0[i] & FaceFlags.Translucent) == 0 && (m.Faces[i].Flags & FaceFlags.Translucent) != 0)
+                Expect(Enumerable.Range(0, m.Faces[i].Corners).Any(k => CornerPaint.AlphaOf(m.Faces[i], k) < 255), name + ": marked for nothing");
+        p.SetAlpha(100);
+        Expect(m.Faces.All(f => (f.Flags & FaceFlags.Translucent) != 0 && Enumerable.Range(0, f.Corners).All(k => f.Colors[k] >> 24 == 100)), name + ": all at 100");
+        p.SetAlpha(255);
+        Expect(m.Faces.All(f => (f.Flags & FaceFlags.Translucent) == 0 || (f.Flags & FaceFlags.Additive) != 0), name + ": all solid, no mark");
+        p.SetColour(0x123456);
+        var r = p.Read();
+        Expect(r.Colour == 0x123456 && !r.ColoursDiffer && r.Alpha == 255 && !r.AlphasDiffer, name + ": read back");
+        Expect(m.Faces.Select(f => f.Flags & ~FaceFlags.Translucent).SequenceEqual(f0.Select(f => f & ~FaceFlags.Translucent)), name + ": the other marks stay");
+        if (models % 25 == 0)
+        {
+            // Through a file, farther LODs and all
+            p.Fade(CornerPaint.FadeKind.Alpha, Vector3.UnitY, p.Span(Vector3.UnitY), 1, 0);
+            var want = Colours(); var marks = Flags();
+            var tmp = Path.Combine(Path.GetTempPath(), "rvs_corners_" + Environment.ProcessId + ".prm");
+            try { m.Save(tmp); m = Prm.Load(tmp); Expect(Colours().SequenceEqual(want) && Flags().SequenceEqual(marks), name + ": saved and read"); }
+            finally { File.Delete(tmp); File.Delete(tmp + ".bak"); }
+        }
+    }
+    Check(models > 0 && bad == 0, $"corner colours and see-through by hand: {models} models, {bad} wrong, {Environment.TickCount - clock} ms");
+}
+
 void UvAndPaint()
 {
     var f = game.Find(@"cars\rc\body.prm");
@@ -1283,7 +1341,7 @@ if (game.Find("cars\\rc\\parameters.txt") != null)
 }
 switch (mode)
 {
-    case "read": ReadPass(); Installer(); UvAndPaint(); DevKit(); break;
+    case "read": ReadPass(); Installer(); UvAndPaint(); CornersByHand(); DevKit(); break;
     case "write": WritePass(); break;
     case "fit": Fit(); break;
     case "hull": HullPass(); break;

@@ -94,6 +94,7 @@ public sealed partial class MainWindow : Window
         View.Picked += () => Tabs.SelectedIndex = 0;
         View.Picked += EasyFollow;
         View.NeedsPermission += async s => await AskShared(s);
+        HookBrush();
         Doc.StockTouched += () => stockBanner.IsVisible = true;
         BuildStockBanner();
         Doc.PartsChanged += FillParts;
@@ -693,7 +694,11 @@ public sealed partial class MainWindow : Window
     readonly List<RadioButton> shadeButtons = new();
     public void SetShadeView(ShadeMode m)
     {
-        foreach (var b in shadeButtons) if (Equals(b.Tag, m)) b.IsChecked = true;
+        foreach (var b in shadeButtons) b.IsChecked = Equals(b.Tag, m);
+        CornerView.SelectedIndex = m switch { ShadeMode.Textured => 0, ShadeMode.VertexColours => 1, ShadeMode.Alpha => 2, _ => -1 };
+        if (View.Shade == m) return;
+        View.Shade = m; // the see-through view has no button of its own
+        View.Redraw();
     }
 
     Button BarButton(string text, string tip, Action click, Button? use = null)
@@ -1167,6 +1172,7 @@ public sealed partial class MainWindow : Window
         if (e.Key == Key.F6) { if (Doc.Sim != null) StopDrive(); else StartDrive(SimGround.Flat); e.Handled = true; return; }
         if (e.Key == Key.F7) { if (Doc.Sim != null) StopDrive(); else StartRace(ctrl); e.Handled = true; return; }
         if (e.Key == Key.F1) { ShowGuide(); e.Handled = true; return; }
+        if (!ctrl && BrushKey(e.Key)) { e.Handled = true; return; }
         // An exact amount typed during a drag, or after W, E or R
         if (!ctrl && Doc.Sim == null && View.KeyTyped(e.Key)) { e.Handled = true; return; }
         if (Doc.Sim != null)
@@ -1226,6 +1232,7 @@ public sealed partial class MainWindow : Window
     readonly List<RadioButton> toolButtons = new();
     public void SetTool(GizmoTool t)
     {
+        Doc.SetBrush(null);
         foreach (var b in toolButtons) if (Equals(b.Tag, t)) b.IsChecked = true;
     }
 
@@ -1449,7 +1456,7 @@ public sealed partial class MainWindow : Window
     /// <summary>Back to the colours from before the sliders were touched</summary>
     public void ShadeUndo()
     {
-        if (shadeOld == null) return;
+        if (shadeOld == null) { Say("Nothing to go back to here. Undo (Ctrl+Z) takes back what was painted by hand, and the shading before it"); return; }
         shadeFinal.Stop();
         foreach (var (m, old) in shadeOld)
         {

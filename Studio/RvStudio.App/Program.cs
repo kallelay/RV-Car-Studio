@@ -45,7 +45,7 @@ public sealed class StudioApp : Application
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime d)
         {
             string? path = null;
-            string? auto = null, look = null, release = null, releaseShots = null, tours = null, docs = null, speed = null, load = null;
+            string? auto = null, look = null, release = null, releaseShots = null, tours = null, docs = null, speed = null, load = null, corners = null;
             bool config = false;
             var a = Program.Args;
             for (int i = 0; i < a.Length; i++)
@@ -56,13 +56,14 @@ public sealed class StudioApp : Application
                 else if (a[i].StartsWith("-load(") && a[i].EndsWith(")")) load = a[i][6..^1];
                 else if (a[i] == "-config") config = true;
                 else if (a[i] == "--auto" && i + 1 < a.Length) auto = a[++i];
+                else if (a[i] == "--corners" && i + 1 < a.Length) corners = a[++i];
                 else if (a[i] == "--look" && i + 1 < a.Length) look = a[++i];
                 else if (a[i] == "--release" && i + 2 < a.Length) { release = a[++i]; releaseShots = a[++i]; }
                 else if (a[i] == "--docs" && i + 2 < a.Length) { docs = a[++i]; releaseShots = a[++i]; }
                 else if (a[i] == "--speed" && i + 1 < a.Length) { speed = a[++i]; AutoScenario.SpeedCars = a[(i + 1)..]; break; }
                 else if (a[i] == "--tours" && i + 2 < a.Length) { tours = a[++i]; releaseShots = a[++i]; }
             }
-            AutoScenario.Running = auto != null || look != null || release != null || tours != null || docs != null || speed != null;
+            AutoScenario.Running = auto != null || look != null || release != null || tours != null || docs != null || speed != null || corners != null;
             // A test run starts as it always looked, whatever you chose
             Look.Apply(AutoScenario.Running ? ThemeKind.Classic : Settings.Theme);
             var w = new MainWindow(config ? "" : path);
@@ -70,6 +71,7 @@ public sealed class StudioApp : Application
             InstallCrashGuard(w);
             if (load != null) w.Opened += (_, _) => w.LoadFromCommandLine(load);
             if (auto != null) w.Opened += async (_, _) => await AutoScenario.Run(w, auto);
+            if (corners != null) w.Opened += async (_, _) => await AutoScenario.RunCorners(w, corners);
             if (look != null) w.Opened += async (_, _) => await AutoScenario.RunLook(w, look);
             if (release != null) w.Opened += async (_, _) => await AutoScenario.RunRelease(w, release, releaseShots!);
             if (docs != null) w.Opened += async (_, _) => await AutoScenario.RunDocs(w, docs, releaseShots!);

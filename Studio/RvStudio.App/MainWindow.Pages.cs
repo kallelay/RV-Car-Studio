@@ -498,6 +498,8 @@ public sealed partial class MainWindow
         p.Button("Shade the car", async () => await ShadeAsked((float)(0.45 * bright.Value), (float)(0.55 * bright.Value), (float)depth.Value), "Same as moving a slider. It shows at once, Save keeps it. The first version of each model stays as .bak", true);
         p.Button("Back to the shading it had", ShadeUndo);
 
+        PaintSections(p);
+
         p.ProStart();
         p.Header("Vertex normals");
         p.Note("The game takes reflections and its moving lights from these, not the shading above. A vertex has one normal, so a sharp edge needs two vertices in one place: By faces and By angle add vertices, Smooth doesn't. Show has Vertex normals, to see them.");

@@ -9,12 +9,12 @@ By Kallel A.Y (theKDL). GPL v3.
 
 ## Download
 
-**[Latest release](https://github.com/kallelay/RV-Car-Studio/releases/latest)**: unpack and run, nothing to install. It asks
+**[Latest release](https://github.com/kallelay/RV-Car-Studio/releases/latest)**. It asks
 for your RVGL folder (the one holding `cars`) the first time.
 
 | System | |
 |---|---|
-| Windows, 64-bit | `RvCarStudio-…-win-x64.zip` |
+| Windows, 64-bit | `RvCarStudio-…-win-x64-setup.exe`, or `RvCarStudio-…-win-x64.zip` to unpack and run |
 | Linux, 64-bit | `RvCarStudio-…-linux-x64.tar.gz`, tested on Ubuntu 24.04 |
 | macOS | builds from source, not tested on a Mac yet |
 
