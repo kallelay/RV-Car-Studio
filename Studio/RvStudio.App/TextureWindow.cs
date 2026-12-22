@@ -16,6 +16,9 @@ namespace RvStudio.App;
 
 public enum TexTool { Select, Brush, Eraser, Fill, Pick, Line, Polygon, Blur, Sharpen, Lighten, Burn }
 
+/// <summary>What Select picks: points (face corners at one place), edges or whole faces</summary>
+public enum UvPick { Points, Edges, Faces }
+
 /// <summary>
 /// The UV and texture editor: the car's texture with a part's faces laid over it. Select faces and move, turn, size,
 /// flip, project or unwrap them; paint with a brush, fill and pick colours; generate stripes, checks, carbon, grunge,
@@ -37,6 +40,67 @@ public sealed class TextureWindow : Window
     public PartEntry? Part { get; private set; }
     public Prm? Model => Part?.Model;
     public readonly HashSet<int> Picked = new();
+    /// <summary>Points picked (one corner stands for all of its piece at that place) and edges (a face and the corner it starts at)</summary>
+    public readonly HashSet<UvCorner> PickedPoints = new(), PickedEdges = new();
+    public UvPick PickMode { get; private set; } = UvPick.Faces;
+    public bool CornerMode => PickMode != UvPick.Faces;
+    readonly Dictionary<UvPick, ToggleButtonLike> modeButtons = new();
+
+    /// <summary>Every face corner the picked points or edges move, with the corners of their piece at the same places</summary>
+    public List<UvCorner> PickedCorners()
+    {
+        if (Model is not { } m) return new();
+        return PickMode switch
+        {
+            UvPick.Points => UvKit.Together(m, PickedPoints),
+            UvPick.Edges => UvKit.Together(m, UvKit.EdgeEnds(m, PickedEdges)),
+            _ => UvKit.Together(m, UvKit.Corners(m, Picked)),
+        };
+    }
+
+    /// <summary>Anything picked in the current mode</summary>
+    public bool HasPick => PickMode switch { UvPick.Points => PickedPoints.Count > 0, UvPick.Edges => PickedEdges.Count > 0, _ => Picked.Count > 0 };
+
+    public void ClearPick() { Picked.Clear(); PickedPoints.Clear(); PickedEdges.Clear(); canvas.InvalidateVisual(); Refresh(); }
+
+    /// <summary>Points (1), edges (2) or faces (3). What was picked carries over as well as it can</summary>
+    public void SetPickMode(UvPick mode)
+    {
+        if (Model is { } m && mode != PickMode)
+        {
+            var corners = PickedCorners();
+            if (mode == UvPick.Points) { PickedPoints.Clear(); foreach (var c in corners) PickedPoints.Add(c); }
+            else if (mode == UvPick.Edges)
+            {
+                PickedEdges.Clear();
+                var set = corners.ToHashSet();
+                foreach (var i in corners.Select(c => c.Face).Distinct())
+                    for (int k = 0; k < m.Faces[i].Corners; k++)
+                        if (set.Contains(new UvCorner(i, k)) && set.Contains(new UvCorner(i, (k + 1) % m.Faces[i].Corners))) PickedEdges.Add(new UvCorner(i, k));
+            }
+            else
+            {
+                Picked.Clear();
+                var set = corners.ToHashSet();
+                foreach (var i in corners.Select(c => c.Face).Distinct())
+                    if (Enumerable.Range(0, m.Faces[i].Corners).All(k => set.Contains(new UvCorner(i, k)))) Picked.Add(i);
+            }
+            if (mode != UvPick.Points) PickedPoints.Clear();
+            if (mode != UvPick.Edges) PickedEdges.Clear();
+            if (mode != UvPick.Faces) Picked.Clear();
+        }
+        PickMode = mode;
+        foreach (var (k, b) in modeButtons) b.Lit(k == mode);
+        if (Tool != TexTool.Select) SetTool(TexTool.Select);
+        canvas.InvalidateVisual();
+        Refresh();
+        Say(mode switch
+        {
+            UvPick.Points => "Points (1): click a point, Shift adds, Ctrl takes away, drag a box. A point shared by faces of one piece moves as one",
+            UvPick.Edges => "Edges (2): click an edge, Shift adds, Ctrl takes away, drag a box",
+            _ => "Faces (3): click faces, double click for the whole piece"
+        });
+    }
 
     public TexTool Tool { get; private set; } = TexTool.Brush;
     public float BrushSize = 8, Hardness = 0.6f, BrushOpacity = 1;
@@ -62,6 +126,20 @@ public sealed class TextureWindow : Window
     };
     public int LineColour = Math.Clamp(Settings.UvLines, 0, LineNames.Length - 1);
     public double Dim = Math.Clamp(Settings.UvDim, 0, 0.8);
+    /// <summary>The faces' lines over the texture, on or off (W or the Lines button). Selected faces always show</summary>
+    public bool ShowLines { get; private set; } = Settings.UvShowLines;
+    ToggleButtonLike linesButton = null!;
+    /// <summary>The toolbar's Lines button (tests)</summary>
+    public Button LinesButton => linesButton;
+
+    public void SetShowLines(bool on)
+    {
+        ShowLines = on;
+        Settings.UvShowLines = on;
+        linesButton.Lit(on);
+        canvas.InvalidateVisual();
+        Say(on ? "Faces' lines shown (W hides them)" : "Faces' lines hidden: only the texture and the selected faces show (W brings the lines back)");
+    }
 
     readonly TexCanvas canvas;
     public TexCanvas Canvas => canvas;
@@ -133,6 +211,26 @@ public sealed class TextureWindow : Window
             toolButtons[t] = b;
             top.Children.Add(b);
         }
+        foreach (var (mode, name, tip) in new[]
+        {
+            (UvPick.Points, "Points (1)", "Select picks points: the faces' corners. One shared by faces of one piece moves as one; seams stay apart (Weld joins them)"),
+            (UvPick.Edges, "Edges (2)", "Select picks edges: both their ends move"),
+            (UvPick.Faces, "Faces (3)", "Select picks whole faces"),
+        })
+        {
+            var b = new ToggleButtonLike(name, tip);
+            Sym.Set(b, mode == UvPick.Points ? Sym.Pointer : mode == UvPick.Edges ? Sym.Line : Sym.Shape, name);
+            b.Click += (_, _) => SetPickMode(mode);
+            modeButtons[mode] = b;
+            top.Children.Add(b);
+        }
+        modeButtons[UvPick.Faces].Lit(true);
+        top.Children.Add(Gap());
+        linesButton = new ToggleButtonLike("Lines (W)", "Shows or hides the faces' lines (the UV triangles) over the texture. Selected faces still show");
+        Sym.Set(linesButton, Sym.Line, "Lines (W)");
+        linesButton.Click += (_, _) => SetShowLines(!ShowLines);
+        linesButton.Lit(ShowLines);
+        top.Children.Add(linesButton);
         top.Children.Add(Gap());
         top.Children.Add(Label("Colour"));
         inkButton.Width = 80;
@@ -243,13 +341,16 @@ public sealed class TextureWindow : Window
             "The colour of the faces' lines. Auto: dark lines on a light texture, light on a dark one, the selected faces in magenta. Each line has a thin edge of the opposite brightness");
         p.Slide("Dim the texture", 0, 0.8, Dim, v => { Dim = v; Settings.UvDim = v; canvas.InvalidateVisual(); }, "Darkens the texture under the lines while you work on the faces (only here, nothing is painted)");
         p.Info(() => Model == null ? "This car has no textured parts" :
+            (PickMode == UvPick.Points ? $"{PickedPoints.Count} points picked ({PickedCorners().Count} face corners), " : PickMode == UvPick.Edges ? $"{PickedEdges.Count} edges picked, " : "") +
             $"{Picked.Count} of {Model.Faces.Count(UvKit.Textured)} faces selected, {UvKit.Islands(Model).Count} pieces. They cover {UvKit.Coverage(Model, AllFaces()) * 100:0}% of the page");
         p.Button("Select all (A)", () => { PickAll(); });
         p.Button("Select the whole piece", () => { GrowToIslands(); }, "Each selected face's joined piece (double click does it on one face)");
-        p.Button("Flip across", () => UvEdit("Flip UVs", f => UvKit.Flip(Model!, f, true)));
-        p.Button("Flip up and down", () => UvEdit("Flip UVs", f => UvKit.Flip(Model!, f, false)));
-        p.Button("Turn a quarter (R)", () => UvEdit("Turn UVs", f => UvKit.Rotate(Model!, f, 90, null, Pic.Width / (float)Pic.Height)));
-        p.Button("Snap to pixels", () => UvEdit("Snap UVs", f => UvKit.Snap(Model!, f, Pic.Width, Pic.Height)), "Every corner onto a pixel corner: crisp edges in the game");
+        p.Button("Flip across", () => FlipAcross(true));
+        p.Button("Flip up and down", () => FlipAcross(false));
+        p.Button("Turn a quarter (R)", () => TurnQuarter(90));
+        p.Button("Snap to pixels", () => CornerEdit("Snap UVs", c => UvKit.SnapCorners(Model!, c, Pic.Width, Pic.Height), f => UvKit.Snap(Model!, f, Pic.Width, Pic.Height)), "Every corner onto a pixel corner: crisp edges in the game");
+        p.Button("Weld", () => Weld(), "Joins the picked points: the corners of one model vertex go to one place, closing a seam (points picked that aren't one vertex: all to one place)");
+        p.Button("Split", () => Split(), "Parts the picked points: each face's corner moves a pixel into its own face, so faces that shared the point move apart from then on");
         p.Button("Fit to the page", () => UvEdit("Fit UVs", f => UvKit.Fit(Model!, f, new Vector2(0.01f), new Vector2(0.99f))));
         p.Choice("Project from", new[] { "The side", "Above", "The front" }, () => projectAxis, v => projectAxis = v, "A flat picture of the faces as seen from there, fitted where they were");
         p.Button("Project", () => UvEdit("Project UVs", f => UvKit.Project(Model!, f, projectAxis)));
@@ -257,7 +358,7 @@ public sealed class TextureWindow : Window
             "Faces split by the way they face (sides, top, bottom, front, back), each laid flat, packed into the page");
         p.Button("Pack the pieces", () => UvEdit("Pack UVs", f => UvKit.Pack(Model!, UvKit.Islands(Model!, f))), "Lays the pieces out side by side, filling the page, all at one scale");
         p.Button("Save the layout as a picture...", async () => await ExportTemplate(), "The texture with the faces' edges on it, to paint over in another editor");
-        p.Note("Faces with nothing selected: the buttons act on all of them. Arrows nudge a pixel (Shift: 10).");
+        p.Note("Faces with nothing selected: the buttons act on all of them. Arrows nudge a pixel (Shift: 10). 1, 2, 3: pick points, edges or faces.");
 
         p.Header("Generate");
         p.Choice("Kind", TexturePaint.Kinds, () => GenKind, v => { GenKind = v; }, "What to make. Panel lines, a colour per piece and light and shade follow the faces");
@@ -333,7 +434,7 @@ public sealed class TextureWindow : Window
     public void SetPart(PartEntry? p)
     {
         Part = p;
-        Picked.Clear();
+        Picked.Clear(); PickedPoints.Clear(); PickedEdges.Clear();
         canvas.InvalidateVisual();
         Refresh();
     }
@@ -351,9 +452,22 @@ public sealed class TextureWindow : Window
     public IEnumerable<int> AllFaces() => Model == null ? Enumerable.Empty<int>() : Enumerable.Range(0, Model.Faces.Length).Where(i => UvKit.Textured(Model.Faces[i]));
 
     /// <summary>What the UV buttons act on: the selected faces, or all with none selected.</summary>
-    public List<int> Target() => Picked.Count > 0 ? Picked.ToList() : AllFaces().ToList();
+    public List<int> Target()
+    {
+        if (CornerMode && HasPick) return PickedCorners().Select(c => c.Face).Distinct().ToList();
+        return Picked.Count > 0 ? Picked.ToList() : AllFaces().ToList();
+    }
 
-    public void PickAll() { Picked.Clear(); foreach (var f in AllFaces()) Picked.Add(f); canvas.InvalidateVisual(); Refresh(); }
+    public void PickAll()
+    {
+        ClearPick();
+        foreach (var f in AllFaces())
+        {
+            if (PickMode == UvPick.Faces) Picked.Add(f);
+            else for (int k = 0; k < Model!.Faces[f].Corners; k++) (PickMode == UvPick.Points ? PickedPoints : PickedEdges).Add(new UvCorner(f, k));
+        }
+        canvas.InvalidateVisual(); Refresh();
+    }
 
     void GrowToIslands()
     {
@@ -419,6 +533,47 @@ public sealed class TextureWindow : Window
         change(target);
         UvChanged();
         if (!status.Text!.StartsWith("Unwrapped")) Say(label + $": {target.Count} faces. Save (Ctrl+S in the main window) writes the model");
+    }
+
+    /// <summary>A change of the picked points or edges; with faces picked (or nothing in points and edges), of the faces</summary>
+    public void CornerEdit(string label, Action<List<UvCorner>> corners, Action<List<int>> faces)
+    {
+        if (!CornerMode || !HasPick) { UvEdit(label, faces); return; }
+        if (Model == null) { Say("No textured part"); return; }
+        var list = PickedCorners();
+        if (list.Count == 0 || !BeginUv(label)) return;
+        corners(list);
+        UvChanged();
+        Say(label + $": {list.Count} face corners. Save (Ctrl+S in the main window) writes the model");
+    }
+
+    void FlipAcross(bool across) => CornerEdit("Flip UVs", c => UvKit.FlipCorners(Model!, c, across), f => UvKit.Flip(Model!, f, across));
+    void TurnQuarter(float deg) => CornerEdit("Turn UVs", c => UvKit.RotateCorners(Model!, c, deg, null, Pic.Width / (float)Pic.Height), f => UvKit.Rotate(Model!, f, deg, null, Pic.Width / (float)Pic.Height));
+    void Nudge(Vector2 by) => CornerEdit("Nudge UVs", c => UvKit.MoveCorners(Model!, c, by), f => UvKit.Move(Model!, f, by));
+
+    /// <summary>Weld: the picked points (or the selected faces' corners) of one model vertex to one place</summary>
+    public void Weld()
+    {
+        if (Model is not { } m || !HasPick) { Say("Pick the points, edges or faces to weld first"); return; }
+        var list = PickedCorners();
+        if (UvKit.BoundsOf(m, list) is var (lo, hi) && (hi - lo).Length() < 1e-6f && list.Count > 0) { Say("They are at one place already"); return; }
+        if (!BeginUv("Weld UVs")) return;
+        int n = UvKit.Weld(m, list, 4.5f / Math.Max(Pic.Width, Pic.Height));
+        UvChanged();
+        Say(n == 0 ? "Nothing to weld: no seam among them" : $"Welded {n} places: those faces now share their corners there");
+    }
+
+    /// <summary>Split: the picked points (or the selected faces' corners) part, each face's a pixel into its own face</summary>
+    public void Split()
+    {
+        if (Model is not { } m || !HasPick) { Say("Pick the points, edges or faces to split first"); return; }
+        var list = PickedCorners();
+        if (!BeginUv("Split UVs")) return;
+        int n = UvKit.Split(m, list, 1f / Math.Max(Pic.Width, Pic.Height));
+        UvChanged();
+        PickedPoints.Clear(); PickedEdges.Clear();
+        canvas.InvalidateVisual(); Refresh();
+        Say(n == 0 ? "Nothing to split: no point there is shared by two faces" : $"Split {n} points: their faces move apart from now on");
     }
 
     // ------------------------------------------------------------ painting ------------------------------------------------------------
@@ -676,16 +831,20 @@ public sealed class TextureWindow : Window
             case Key.Enter when Tool == TexTool.Polygon: canvas.ClosePolygon(); break;
             case Key.A: PickAll(); break;
             case Key.Escape when canvas.PolygonPoints.Count > 0: canvas.DropPolygon(); break;
-            case Key.Escape: Picked.Clear(); canvas.InvalidateVisual(); Refresh(); break;
+            case Key.Escape: ClearPick(); break;
+            case Key.D1 or Key.NumPad1 when !ctrl: SetPickMode(UvPick.Points); break;
+            case Key.D2 or Key.NumPad2 when !ctrl: SetPickMode(UvPick.Edges); break;
+            case Key.D3 or Key.NumPad3 when !ctrl: SetPickMode(UvPick.Faces); break;
             case Key.F: canvas.FitPage(); break;
-            case Key.R: UvEdit("Turn UVs", f => UvKit.Rotate(Model!, f, shift ? -90 : 90, null, Pic.Width / (float)Pic.Height)); break;
-            case Key.H: UvEdit("Flip UVs", f => UvKit.Flip(Model!, f, true)); break;
+            case Key.R: TurnQuarter(shift ? -90 : 90); break;
+            case Key.H: FlipAcross(true); break;
+            case Key.W when !ctrl: SetShowLines(!ShowLines); break;
             case Key.OemOpenBrackets: BrushSize = MathF.Max(1, BrushSize / 1.25f); canvas.InvalidateVisual(); break;
             case Key.OemCloseBrackets: BrushSize = MathF.Min(128, BrushSize * 1.25f); canvas.InvalidateVisual(); break;
-            case Key.Left when Picked.Count > 0: UvEdit("Nudge UVs", f => UvKit.Move(Model!, f, new Vector2(-px / Pic.Width, 0))); break;
-            case Key.Right when Picked.Count > 0: UvEdit("Nudge UVs", f => UvKit.Move(Model!, f, new Vector2(px / Pic.Width, 0))); break;
-            case Key.Up when Picked.Count > 0: UvEdit("Nudge UVs", f => UvKit.Move(Model!, f, new Vector2(0, -px / Pic.Height))); break;
-            case Key.Down when Picked.Count > 0: UvEdit("Nudge UVs", f => UvKit.Move(Model!, f, new Vector2(0, px / Pic.Height))); break;
+            case Key.Left when HasPick: Nudge(new Vector2(-px / Pic.Width, 0)); break;
+            case Key.Right when HasPick: Nudge(new Vector2(px / Pic.Width, 0)); break;
+            case Key.Up when HasPick: Nudge(new Vector2(0, -px / Pic.Height)); break;
+            case Key.Down when HasPick: Nudge(new Vector2(0, px / Pic.Height)); break;
             default: return;
         }
         e.Handled = true;
@@ -811,10 +970,64 @@ public sealed class TextureWindow : Window
 
         Rect PickedRect()
         {
-            if (w.Model == null || w.Picked.Count == 0) return default;
-            var (lo, hi) = UvKit.Bounds(w.Model, w.Picked);
+            if (w.Model == null || !w.HasPick) return default;
+            var (lo, hi) = w.CornerMode ? UvKit.BoundsOf(w.Model, w.PickedCorners()) : UvKit.Bounds(w.Model, w.Picked);
             return new Rect(ToScreen(lo), ToScreen(hi));
         }
+
+        /// <summary>Where the handles go: round picked points and edges with some room, so the points themselves stay free to
+        /// click and drag</summary>
+        Rect HandleRect(Rect r) => w.CornerMode ? r.Inflate(14) : r;
+
+        /// <summary>Size and turn handles only for a selection with some size: a single point can only move</summary>
+        bool HandlesShown(Rect r) => w.Tool == TexTool.Select && w.HasPick && (r.Width > 6 || r.Height > 6);
+
+        /// <summary>The face corner nearest the mouse, within a few pixels</summary>
+        public UvCorner? PointAt(Point p, double reach = 8)
+        {
+            if (w.Model is not { } m) return null;
+            UvCorner? best = null;
+            double bestD = reach;
+            for (int i = m.Faces.Length - 1; i >= 0; i--)
+            {
+                var f = m.Faces[i];
+                if (!UvKit.Textured(f)) continue;
+                for (int k = 0; k < f.Corners; k++)
+                {
+                    double d = Dist(p, ToScreen(UvKit.Uv(f, k)));
+                    if (d < bestD) { bestD = d; best = new UvCorner(i, k); }
+                }
+            }
+            return best;
+        }
+
+        /// <summary>The edge nearest the mouse (a face and the corner it starts at), within a few pixels</summary>
+        public UvCorner? EdgeAt(Point p, double reach = 6)
+        {
+            if (w.Model is not { } m) return null;
+            UvCorner? best = null;
+            double bestD = reach;
+            for (int i = m.Faces.Length - 1; i >= 0; i--)
+            {
+                var f = m.Faces[i];
+                if (!UvKit.Textured(f)) continue;
+                for (int k = 0; k < f.Corners; k++)
+                {
+                    double d = SegDist(p, ToScreen(UvKit.Uv(f, k)), ToScreen(UvKit.Uv(f, (k + 1) % f.Corners)));
+                    if (d < bestD) { bestD = d; best = new UvCorner(i, k); }
+                }
+            }
+            return best;
+        }
+
+        static double SegDist(Point p, Point a, Point b)
+        {
+            double dx = b.X - a.X, dy = b.Y - a.Y, l2 = dx * dx + dy * dy;
+            double t = l2 < 1e-9 ? 0 : Math.Clamp(((p.X - a.X) * dx + (p.Y - a.Y) * dy) / l2, 0, 1);
+            return Dist(p, new Point(a.X + dx * t, a.Y + dy * t));
+        }
+
+        UvCorner? hoverCorner;
 
         Point[] Handles(Rect r) => new[] { r.TopLeft, r.TopRight, r.BottomRight, r.BottomLeft };
         Point RotateHandle(Rect r) => new(r.Center.X, r.Top - 26);
@@ -832,7 +1045,7 @@ public sealed class TextureWindow : Window
                     for (double x = page.Left; x < page.Right; x += cs)
                         dc.FillRectangle((((int)((x - page.Left) / cs) + (int)((y - page.Top) / cs)) & 1) == 0 ? Checker1 : Checker2, new Rect(x, y, cs, cs));
             dc.DrawImage(Shown(), new Rect(0, 0, PW, PH), page);
-            if (w.Dim > 0.001 && w.Model != null) dc.FillRectangle(new SolidColorBrush(Colors.Black, w.Dim), page);
+            if (w.Dim > 0.001 && w.Model != null && w.ShowLines) dc.FillRectangle(new SolidColorBrush(Colors.Black, w.Dim), page);
             dc.DrawRectangle(null, new Pen(new SolidColorBrush(Colors.White, 0.4), 1), page);
 
             if (w.Model is { } m)
@@ -858,8 +1071,11 @@ public sealed class TextureWindow : Window
                         ctx.EndFigure(true);
                     }
                 // The edge first, then the line on it: readable on white, black or anything between
-                dc.DrawGeometry(null, thinEdge, all);
-                dc.DrawGeometry(null, thin, all);
+                if (w.ShowLines)
+                {
+                    dc.DrawGeometry(null, thinEdge, all);
+                    dc.DrawGeometry(null, thin, all);
+                }
                 dc.DrawGeometry(pickFill, pickEdge, sel);
                 dc.DrawGeometry(null, pickPen, sel);
                 if (hover >= 0 && hover < m.Faces.Length && w.Tool == TexTool.Select)
@@ -875,9 +1091,10 @@ public sealed class TextureWindow : Window
                     dc.DrawGeometry(null, new Pen(new SolidColorBrush(edgeC), 4), hg);
                     dc.DrawGeometry(null, new Pen(new SolidColorBrush(acc), 2), hg);
                 }
-                if (w.Tool == TexTool.Select && w.Picked.Count > 0)
+                if (w.CornerMode && w.Tool == TexTool.Select) DrawCorners(dc, m, acc, edgeC);
+                if (w.Tool == TexTool.Select && w.HasPick && HandlesShown(PickedRect()))
                 {
-                    var r = PickedRect();
+                    var r = HandleRect(PickedRect());
                     var dash = new Pen(new SolidColorBrush(acc), 1) { DashStyle = DashStyle.Dash };
                     dc.DrawRectangle(null, dash, r);
                     foreach (var h in Handles(r)) dc.DrawRectangle(Brushes.White, new Pen(new SolidColorBrush(acc), 1.5), new Rect(h.X - 5, h.Y - 5, 10, 10));
@@ -903,6 +1120,49 @@ public sealed class TextureWindow : Window
                 for (int i = 0; i + 1 < poly.Count; i++) dc.DrawLine(edge, ScreenOf(poly[i]), ScreenOf(poly[i + 1]));
                 dc.DrawLine(edge, ScreenOf(poly[^1]), mouse);
                 foreach (var q in poly) dc.DrawRectangle(Brushes.White, null, new Rect(ScreenOf(q).X - 3, ScreenOf(q).Y - 3, 6, 6));
+            }
+        }
+
+        /// <summary>Points: a dot at every corner, the picked ones big. Edges: the picked ones thick. The hovered one lit</summary>
+        void DrawCorners(DrawingContext dc, Prm m, Avalonia.Media.Color acc, Avalonia.Media.Color edgeC)
+        {
+            var accB = new SolidColorBrush(acc);
+            var edgeB = new SolidColorBrush(edgeC);
+            if (w.PickMode == UvPick.Points)
+            {
+                if (w.ShowLines)
+                    for (int i = 0; i < m.Faces.Length; i++)
+                    {
+                        var f = m.Faces[i];
+                        if (!UvKit.Textured(f)) continue;
+                        for (int k = 0; k < f.Corners; k++) { var s = ToScreen(UvKit.Uv(f, k)); dc.FillRectangle(edgeB, new Rect(s.X - 2, s.Y - 2, 4, 4)); }
+                    }
+                foreach (var c in w.PickedCorners())
+                {
+                    var s = ToScreen(UvKit.Uv(m.Faces[c.Face], c.Corner));
+                    dc.DrawRectangle(accB, new Pen(edgeB, 1.5), new Rect(s.X - 4.5, s.Y - 4.5, 9, 9));
+                }
+                if (hoverCorner is { } h && h.Face < m.Faces.Length)
+                {
+                    var s = ToScreen(UvKit.Uv(m.Faces[h.Face], h.Corner));
+                    dc.DrawEllipse(null, new Pen(accB, 2), s, 7, 7);
+                }
+            }
+            else
+            {
+                var thickEdge = new Pen(edgeB, 6) { LineCap = PenLineCap.Round };
+                var thick = new Pen(accB, 3) { LineCap = PenLineCap.Round };
+                void Edge(UvCorner e, Pen under, Pen over)
+                {
+                    if (e.Face >= m.Faces.Length) return;
+                    var f = m.Faces[e.Face];
+                    var a = ToScreen(UvKit.Uv(f, e.Corner % f.Corners));
+                    var b = ToScreen(UvKit.Uv(f, (e.Corner + 1) % f.Corners));
+                    dc.DrawLine(under, a, b);
+                    dc.DrawLine(over, a, b);
+                }
+                foreach (var e in w.PickedEdges) Edge(e, thickEdge, thick);
+                if (hoverCorner is { } h) Edge(h, new Pen(edgeB, 5), new Pen(accB, 2));
             }
         }
 
@@ -1042,21 +1302,23 @@ public sealed class TextureWindow : Window
             var m = w.Model;
             if (m == null) return;
             // Handles of what's selected come first
-            if (w.Picked.Count > 0)
+            if (w.HasPick && HandlesShown(PickedRect()))
             {
-                var r = PickedRect();
+                var tight = Handles(PickedRect());
+                var r = HandleRect(PickedRect());
                 if (Dist(p, RotateHandle(r)) < 9) { StartUv(Drag.Rotate, p, "Turn UVs"); return; }
                 var hs = Handles(r);
                 for (int k = 0; k < 4; k++)
                     if (Dist(p, hs[k]) < 9)
                     {
                         corner = k;
-                        var opp = hs[(k + 2) % 4];
+                        var opp = tight[(k + 2) % 4];   // the far corner of what's picked stays
                         anchor = ToUv(opp);
                         StartUv(Drag.Scale, p, "Size UVs");
                         return;
                     }
             }
+            if (w.CornerMode) { PressCorner(p, mods, clicks, m); return; }
             int f = FaceAt(p);
             if (clicks >= 2 && f >= 0)
             {
@@ -1079,6 +1341,56 @@ public sealed class TextureWindow : Window
             StartUv(Drag.Move, p, "Move UVs");
         }
 
+        /// <summary>A click with points or edges: pick (Shift adds, Ctrl takes away), drag what's picked, or start a box</summary>
+        void PressCorner(Point p, KeyModifiers mods, int clicks, Prm m)
+        {
+            bool points = w.PickMode == UvPick.Points;
+            var set = points ? w.PickedPoints : w.PickedEdges;
+            var hit = points ? PointAt(p) : EdgeAt(p);
+            if (hit is not { } h)
+            {
+                if (!mods.HasFlag(KeyModifiers.Shift) && !mods.HasFlag(KeyModifiers.Control)) { w.PickedPoints.Clear(); w.PickedEdges.Clear(); }
+                drag = Drag.Box;
+                w.Refresh(); InvalidateVisual();
+                return;
+            }
+            if (clicks >= 2)
+            {
+                // The whole piece
+                if (!mods.HasFlag(KeyModifiers.Shift)) set.Clear();
+                foreach (var i in UvKit.IslandOf(m, h.Face)) for (int k = 0; k < m.Faces[i].Corners; k++) set.Add(new UvCorner(i, k));
+                w.Refresh(); InvalidateVisual();
+                return;
+            }
+            // Already picked: the same point or edge through another face counts too
+            bool picked = points ? w.PickedCorners().Contains(h) : set.Contains(h) || IsPickedEdge(m, h);
+            if (mods.HasFlag(KeyModifiers.Control))
+            {
+                if (points) { var same = UvKit.Together(m, new[] { h }).ToHashSet(); set.RemoveWhere(same.Contains); if (!picked) set.Add(h); }
+                else if (!set.Remove(h) && !RemoveEdgeLike(m, h)) set.Add(h);
+                w.Refresh(); InvalidateVisual();
+                return;
+            }
+            if (mods.HasFlag(KeyModifiers.Shift)) set.Add(h);
+            else if (!picked) { set.Clear(); set.Add(h); }
+            w.Refresh();
+            StartUv(Drag.Move, p, points ? "Move UV points" : "Move UV edges");
+        }
+
+        /// <summary>The same edge picked through the face on its other side (its ends at the same places)</summary>
+        bool IsPickedEdge(Prm m, UvCorner e) => w.PickedEdges.Any(x => SameEdge(m, x, e));
+        bool RemoveEdgeLike(Prm m, UvCorner e) => w.PickedEdges.RemoveWhere(x => SameEdge(m, x, e)) > 0;
+
+        static bool SameEdge(Prm m, UvCorner a, UvCorner b)
+        {
+            if (a.Face >= m.Faces.Length || b.Face >= m.Faces.Length) return false;
+            var fa = m.Faces[a.Face]; var fb = m.Faces[b.Face];
+            var a0 = UvKit.Uv(fa, a.Corner % fa.Corners); var a1 = UvKit.Uv(fa, (a.Corner + 1) % fa.Corners);
+            var b0 = UvKit.Uv(fb, b.Corner % fb.Corners); var b1 = UvKit.Uv(fb, (b.Corner + 1) % fb.Corners);
+            static bool S(Vector2 x, Vector2 y) => (x - y).LengthSquared() < 1e-9f;
+            return (S(a0, b0) && S(a1, b1)) || (S(a0, b1) && S(a1, b0));
+        }
+
         static double Dist(Point a, Point b) => Math.Sqrt((a.X - b.X) * (a.X - b.X) + (a.Y - b.Y) * (a.Y - b.Y));
 
         // The change of the faces starts at the first real move: a click that only selects changes nothing, no undo step
@@ -1093,8 +1405,11 @@ public sealed class TextureWindow : Window
             uvDown = p;
             uvFrom = ToUv(p);
             uvStart = null;
+            dragCorners = w.CornerMode ? w.PickedCorners() : null;
             InvalidateVisual();
         }
+
+        List<UvCorner>? dragCorners;
 
         /// <summary>The pending UV drag has moved far enough: open the change now. False: it may not (asked about a shared file).</summary>
         bool UvGo(Point p)
@@ -1122,7 +1437,34 @@ public sealed class TextureWindow : Window
                         UvKit.Paste(m, uvStart!);
                         var now = ToUv(p);
                         var faces = w.Picked.ToList();
-                        if (drag == Drag.Move)
+                        if (dragCorners is { } cs)
+                        {
+                            if (drag == Drag.Move)
+                            {
+                                var d = now - uvFrom;
+                                if (mods.HasFlag(KeyModifiers.Control)) d = new Vector2(MathF.Round(d.X * w.Pic.Width) / w.Pic.Width, MathF.Round(d.Y * w.Pic.Height) / w.Pic.Height);
+                                if (mods.HasFlag(KeyModifiers.Shift)) { if (MathF.Abs(d.X) > MathF.Abs(d.Y)) d.Y = 0; else d.X = 0; }
+                                UvKit.MoveCorners(m, cs, d);
+                            }
+                            else if (drag == Drag.Scale)
+                            {
+                                var a = uvFrom - anchor; var b = now - anchor;
+                                var s = new Vector2(MathF.Abs(a.X) > 1e-5f ? b.X / a.X : 1, MathF.Abs(a.Y) > 1e-5f ? b.Y / a.Y : 1);
+                                if (mods.HasFlag(KeyModifiers.Shift)) { float u = (s.X + s.Y) / 2; s = new Vector2(u); }
+                                UvKit.ScaleCorners(m, cs, s, anchor);
+                            }
+                            else
+                            {
+                                var c = UvKit.CentreOf(m, cs);
+                                float asp = w.Pic.Width / (float)w.Pic.Height;
+                                float a0 = MathF.Atan2(uvFrom.Y - c.Y, (uvFrom.X - c.X) * asp), a1 = MathF.Atan2(now.Y - c.Y, (now.X - c.X) * asp);
+                                float deg = (a1 - a0) * 180 / MathF.PI;
+                                if (mods.HasFlag(KeyModifiers.Shift)) deg = MathF.Round(deg / 15) * 15;
+                                UvKit.RotateCorners(m, cs, deg, c, asp);
+                                w.Say($"Turned {deg:0} degrees");
+                            }
+                        }
+                        else if (drag == Drag.Move)
                         {
                             var d = now - uvFrom;
                             // Ctrl: whole pixels
@@ -1154,8 +1496,8 @@ public sealed class TextureWindow : Window
                 default:
                     if (w.Tool == TexTool.Select)
                     {
-                        int h = FaceAt(p);
-                        if (h != hover) hover = h;
+                        if (w.CornerMode) { hover = -1; hoverCorner = w.PickMode == UvPick.Points ? PointAt(p) : EdgeAt(p); }
+                        else { hoverCorner = null; int h = FaceAt(p); if (h != hover) hover = h; }
                     }
                     break;
             }
@@ -1168,7 +1510,20 @@ public sealed class TextureWindow : Window
             if (drag == Drag.Box && w.Model is { } m)
             {
                 var r = new Rect(dragFrom, last).Normalize();
-                if (r.Width > 3 || r.Height > 3)
+                bool take = e.KeyModifiers.HasFlag(KeyModifiers.Control);
+                if (w.CornerMode && (r.Width > 3 || r.Height > 3))
+                    for (int i = 0; i < m.Faces.Length; i++)
+                    {
+                        var f = m.Faces[i];
+                        if (!UvKit.Textured(f)) continue;
+                        for (int c = 0; c < f.Corners; c++)
+                        {
+                            bool a = r.Contains(ToScreen(UvKit.Uv(f, c))), b = r.Contains(ToScreen(UvKit.Uv(f, (c + 1) % f.Corners)));
+                            var set = w.PickMode == UvPick.Points ? w.PickedPoints : w.PickedEdges;
+                            if (w.PickMode == UvPick.Points ? a : a && b) { if (take) set.Remove(new UvCorner(i, c)); else set.Add(new UvCorner(i, c)); }
+                        }
+                    }
+                else if (r.Width > 3 || r.Height > 3)
                     for (int i = 0; i < m.Faces.Length; i++)
                     {
                         var f = m.Faces[i];
@@ -1186,6 +1541,7 @@ public sealed class TextureWindow : Window
             drag = Drag.None;
             uvStart = null;
             uvLabel = null;
+            dragCorners = null;
             e.Pointer.Capture(null);
             InvalidateVisual();
         }
@@ -1193,6 +1549,7 @@ public sealed class TextureWindow : Window
         protected override void OnPointerExited(PointerEventArgs e)
         {
             hover = -1;
+            hoverCorner = null;
             mouse = new Point(-1000, -1000);
             InvalidateVisual();
         }

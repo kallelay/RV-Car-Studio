@@ -494,6 +494,10 @@ public sealed partial class MainWindow
             live();
         };
         p.Labeled("Surface", ShadeSmoothBox, "Colours sit on each polygon's corners, so this works on any model and adds no vertices");
+        var wheelBox = new ComboBox { FontSize = 12, MinHeight = 26, HorizontalAlignment = HorizontalAlignment.Stretch, SelectedIndex = ShadeWheels, ItemsSource = ShadeWheelNames };
+        wheelBox.SelectionChanged += (_, _) => { ShadeWheels = Math.Max(0, wheelBox.SelectedIndex); live(); };
+        ShadeWheelBox = wheelBox;
+        p.Labeled("Wheels", wheelBox, "Wheels (and a spinning spinner) turn in the game, so light baked as they stand turns with them and wobbles. Left as they are by default; Even all round gives them the same light at every angle");
         p.Check("See the shading without the texture", () => View.Shade == ShadeMode.VertexColours, v => SetShadeView(v ? ShadeMode.VertexColours : ShadeMode.Textured), "Also on the toolbar: Texture, Shading, Clay");
         p.Button("Shade the car", async () => await ShadeAsked((float)(0.45 * bright.Value), (float)(0.55 * bright.Value), (float)depth.Value), "Same as moving a slider. It shows at once, Save keeps it. The first version of each model stays as .bak", true);
         p.Button("Back to the shading it had", ShadeUndo);
@@ -566,6 +570,7 @@ public sealed partial class MainWindow
     public ColourButton PaintTone = null!, PaintFrom = null!, PaintTo = null!;
     public CheckBox PaintSwap = null!;
     public ComboBox ShadeSmoothBox = null!;
+    public ComboBox ShadeWheelBox = null!;
     readonly WrapPanel swatches = new();
     public readonly HashSet<int> PaintOnly = new();
     SkiaSharp.SKBitmap? paintSrc;
@@ -974,13 +979,7 @@ public sealed partial class MainWindow
         p.Button("Test run, dev mode", () => TestRunGame(true), "Ctrl+R in the game reloads the car after you save here. Start Race has Calc Car Stats");
 
         p.Header("Race, here");
-        p.Note("You against CPU cars on a built-in road. Cars use the same physics as Drive here. The CPU driver, road and walls are this editor's own, so times won't match RVGL. Its corrections for sliding work as the game's do, from each car's AI values.");
-        var trackBox = new ComboBox { FontSize = 12, MinHeight = 26, HorizontalAlignment = HorizontalAlignment.Stretch, SelectedIndex = 0, ItemsSource = RaceTrack.Names };
-        trackBox.SelectionChanged += (_, _) => RaceTrackIndex = Math.Max(trackBox.SelectedIndex, 0);
-        p.Labeled("Road", trackBox);
-        var groundBox = new ComboBox { FontSize = 12, MinHeight = 26, HorizontalAlignment = HorizontalAlignment.Stretch, SelectedIndex = 0, ItemsSource = RaceTrack.GroundNames };
-        groundBox.SelectionChanged += (_, _) => RaceGroundIndex = Math.Max(groundBox.SelectedIndex, 0);
-        p.Labeled("Ground", groundBox, "Plain, bumps all the way, or a jump after the start");
+        p.Note("School playground: you against CPU cars on a very long course over open ground, with hills and a new surface every few car lengths (tarmac, grass, gravel and more), no walls. Cars use the same physics as Drive here. The CPU driver is this editor's own, so times won't match RVGL. Its corrections for sliding work as the game's do, from each car's AI values.");
         var opponents = new NumberBox(0, 9, true);
         opponents.Show(RaceOpponents);
         opponents.Edited += v => RaceOpponents = (int)v;

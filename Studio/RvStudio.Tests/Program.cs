@@ -1145,6 +1145,137 @@ void DevKit()
 }
 
 // UV and texture tools on a stock body, in memory: nothing is written
+// The four things Re-Volt World's review of 3.0.5 found: the car list's pictures, stripes on the car's middle line,
+// wheels shaded so they don't wobble as they turn (the race restart is in the window test, --review)
+void ReviewFixes()
+{
+    var cars = new[] { "rc", "toyeca", "amw", "sugo", "toyo", "jg1jg7", "jg6rc", "tc9", "mite_my", "beatall" }
+        .Where(f => Directory.Exists(Path.Combine(game.Root, "cars", f)) || game.CarFolders().Contains(f)).ToList();
+
+    // Pictures: seen from above, the top of a body shows and its underside doesn't
+    foreach (var folder in cars.Take(4))
+    {
+        var c = new Car(game, folder);
+        if (CarTools.LoadModel(c, c.Data.BodyModel) is not { } body) continue;
+        Prm Only(Func<Vector3, bool> keep)
+        {
+            var faces = body.Faces.Where(f =>
+            {
+                if ((f.Flags & FaceFlags.DoubleSided) != 0) return false;
+                var n = Vector3.Zero;
+                for (int k = 0; k < f.Corners; k++) n += body.Verts[f.Index(k)].Normal;
+                return n.LengthSquared() > 1e-6f && keep(Vector3.Normalize(n));
+            }).ToArray();
+            return new Prm { Faces = faces, Verts = body.Verts };
+        }
+        int Drawn(Prm m)
+        {
+            var back = new SKColor(1, 2, 3);
+            using var b = Thumbnail.Render(new[] { new Thumbnail.Part(m, Matrix4x4.Identity, null) }, 96, back, 0.75f, 1.3f);
+            return b.Pixels.Count(p => p != back);
+        }
+        int top = Drawn(Only(n => n.Y < -0.7f)), under = Drawn(Only(n => n.Y > 0.7f));
+        Check(top > 400 && under < top / 10, $"{folder}: the picture shows the outside (seen from above: top {top} pixels, underside {under})");
+    }
+
+    // Racing stripes: where each face is on the car decides its colour, wherever the sheet puts it
+    foreach (var folder in cars)
+    {
+        var c = new Car(game, folder);
+        if (CarTools.LoadModel(c, c.Data.BodyModel) is not { } body) continue;
+        var faces = Enumerable.Range(0, body.Faces.Length).Where(i => UvKit.Textured(body.Faces[i])).ToList();
+        if (faces.Count < 20) continue;
+        const int Px = 512;
+        using var page = TexturePaint.Blank(Px, Px, SKColors.White);
+        var red = new SKColor(230, 20, 20); var blue = new SKColor(20, 20, 230);
+        TexturePaint.Generate(page, 2, new TexturePaint.GenOptions(red, blue, 0.12f), null, body, faces);
+        if (Environment.GetEnvironmentVariable("RVS_SHOTS") is { Length: > 0 } shotDir)
+        {
+            Directory.CreateDirectory(shotDir);
+            File.WriteAllBytes(Path.Combine(shotDir, folder + "_stripes.png"), Thumbnail.Png(page));
+        }
+        // The same layout as the generator: across the car from the model's own middle
+        float minX = body.Verts.Min(v => v.Pos.X), maxX = body.Verts.Max(v => v.Pos.X);
+        float cx = (minX + maxX) / 2, reach = body.Verts.Max(v => MathF.Abs(v.Pos.X - cx)), span = 2 * reach;
+        float sw = 0.12f * span, gap = sw * 0.35f, rim = sw * 0.12f;
+        int Kind(float x)
+        {
+            float s = MathF.Abs(x - cx);
+            return s >= gap / 2 && s <= gap / 2 + sw ? 1 : s >= gap / 2 - rim && s <= gap / 2 + sw + rim ? 2 : 0;
+        }
+        int asked = 0, right = 0;
+        // A spot of the sheet two faces share (reused or overlapping pieces) can only be one of them: those aren't asked
+        bool Inside(PrmFace g, float u, float v)
+        {
+            float D(int p, int q) => (g.U[q] - g.U[p]) * (v - g.V[p]) - (g.V[q] - g.V[p]) * (u - g.U[p]);
+            for (int t = 0; t < (g.IsQuad ? 2 : 1); t++)
+            {
+                int p0 = 0, p1 = t == 0 ? 1 : 2, p2 = t == 0 ? 2 : 3;
+                float d1 = D(p0, p1), d2 = D(p1, p2), d3 = D(p2, p0);
+                if ((d1 >= 0 && d2 >= 0 && d3 >= 0) || (d1 <= 0 && d2 <= 0 && d3 <= 0)) return true;
+            }
+            return false;
+        }
+        int KindOf(PrmFace g) => Kind((body.Verts[g.V0].Pos.X + body.Verts[g.V1].Pos.X + body.Verts[g.V2].Pos.X) / 3);
+        foreach (var i in faces)
+        {
+            var f = body.Faces[i];
+            var xs = Enumerable.Range(0, 3).Select(k => body.Verts[f.Index(k)].Pos.X).ToArray();
+            int kind = Kind(xs[0]);
+            // Wholly in one band: same kind, same side of the middle, clear of the band's edges
+            if (xs.Any(x => Kind(x) != kind || Kind(x - rim) != kind || Kind(x + rim) != kind)) continue;
+            if (xs.Any(x => MathF.Sign(x - cx) != MathF.Sign(xs[0] - cx))) continue;
+            float cu = (f.U[0] + f.U[1] + f.U[2]) / 3, cv = (f.V[0] + f.V[1] + f.V[2]) / 3;
+            if (faces.Any(j => j != i && Inside(body.Faces[j], cu, cv) && KindOf(body.Faces[j]) != kind)) continue;
+            float area = MathF.Abs((f.U[1] - f.U[0]) * (f.V[2] - f.V[0]) - (f.V[1] - f.V[0]) * (f.U[2] - f.U[0])) * Px * Px / 2;
+            if (area < 40) continue;
+            int px = (int)((f.U[0] + f.U[1] + f.U[2]) / 3 * Px), py = (int)((f.V[0] + f.V[1] + f.V[2]) / 3 * Px);
+            if (px < 0 || py < 0 || px >= Px || py >= Px) continue;
+            var got = page.GetPixel(px, py);
+            int seen = got.Red > 180 && got.Blue < 80 ? 1 : got.Blue > 180 && got.Red < 80 ? 2 : got.Red > 200 && got.Green > 200 ? 0 : -1;
+            asked++;
+            if (seen == kind) right++;
+        }
+        if (asked <= 10) { Console.WriteLine($"{folder}: stripes not asked: only {asked} faces lie wholly in one band on the sheet"); continue; }
+        Check(right >= asked * 0.95,$"{folder}: stripes on the car's middle line, not the sheet's: {right} of {asked} faces right");
+    }
+
+    // Wheels: the same light at every angle, so turning one changes nothing
+    foreach (var folder in cars.Take(3))
+    {
+        var c = new Car(game, folder);
+        int slot = c.Data.Wheels.FirstOrDefault(w => w.Present)?.Model ?? -1;
+        if (slot < 0 || CarTools.LoadModel(c, slot) is not { } a || CarTools.LoadModel(c, slot) is not { } b) continue;
+        var turn = Matrix4x4.CreateRotationX(0.7f);
+        for (int i = 0; i < b.Verts.Length; i++)
+            b.Verts[i] = new PrmVertex { Pos = Vector3.Transform(b.Verts[i].Pos, turn), Normal = Vector3.TransformNormal(b.Verts[i].Normal, turn) };
+        var opt = new ShadeOptions(Rays: 64);
+        Shader.ShadeSpun(a, opt, Vector3.UnitX, false);
+        Shader.ShadeSpun(b, opt, Vector3.UnitX, false);
+        float Diff(Prm p, Prm q)
+        {
+            float sum = 0; int n = 0;
+            for (int i = 0; i < p.Faces.Length; i++)
+                for (int k = 0; k < p.Faces[i].Corners; k++)
+                {
+                    uint x = p.Faces[i].Colors[k], y = q.Faces[i].Colors[k];
+                    sum += (Math.Abs((int)((x >> 16) & 255) - (int)((y >> 16) & 255)) + Math.Abs((int)((x >> 8) & 255) - (int)((y >> 8) & 255)) + Math.Abs((int)(x & 255) - (int)(y & 255))) / 3f;
+                    n++;
+                }
+            return n == 0 ? 0 : sum / n;
+        }
+        float spun = Diff(a, b);
+        // As the body is shaded, for comparison: turning the wheel moves its light
+        var a2 = CarTools.LoadModel(c, slot)!; var b2 = CarTools.LoadModel(c, slot)!;
+        for (int i = 0; i < b2.Verts.Length; i++)
+            b2.Verts[i] = new PrmVertex { Pos = Vector3.Transform(b2.Verts[i].Pos, turn), Normal = Vector3.TransformNormal(b2.Verts[i].Normal, turn) };
+        Shader.Shade(a2, opt, false); Shader.Shade(b2, opt, false);
+        float plain = Diff(a2, b2);
+        Console.WriteLine($"{folder} wheel turned 40 degrees: shading moves {spun:0.0} of 255 evened, {plain:0.0} as the body");
+        Check(spun < 4 && spun < plain / 3, $"{folder}: wheel shading is the same at every angle: {spun:0.0} (as the body: {plain:0.0})");
+    }
+}
+
 // Painting corner colours and see-through, on every car's models, in memory only
 void CornersByHand()
 {
@@ -1203,6 +1334,64 @@ void CornersByHand()
     Check(models > 0 && bad == 0, $"corner colours and see-through by hand: {models} models, {bad} wrong, {Environment.TickCount - clock} ms");
 }
 
+// The UV editor's points and edges: a point shared by faces of one piece is one point, seams stay apart, weld and split
+void UvPoints(Prm m, List<List<int>> islands)
+{
+    var start = UvKit.Copy(m);
+    Vector2 At(UvCorner c) => UvKit.Uv(m.Faces[c.Face], c.Corner);
+    var corners = islands.SelectMany(i => i).SelectMany(f => Enumerable.Range(0, m.Faces[f].Corners).Select(k => new UvCorner(f, k))).ToList();
+    var pick = corners.Select(c => (c, n: UvKit.Together(m, new[] { c }, islands).Count)).OrderByDescending(x => x.n).First().c;
+    var shared = UvKit.Together(m, new[] { pick }, islands);
+    Check(shared.Count >= 3 && shared.All(c => Vector2.Distance(At(c), At(pick)) < 1e-3f), $"uv points: a point shared by {shared.Count} face corners");
+    Check(shared.Select(c => c.Face).Distinct().Count() == shared.Count, "uv points: one corner per face");
+    // Moving it moves all of them, nothing else
+    UvKit.MoveCorners(m, shared, new Vector2(0.01f, 0.02f));
+    var set = shared.ToHashSet();
+    int others = corners.Count(c => !set.Contains(c) && At(c) != new Vector2(start[c.Face * 8 + c.Corner * 2], start[c.Face * 8 + c.Corner * 2 + 1]));
+    Check(others == 0 && shared.All(c => Vector2.Distance(At(c), At(pick)) < 1e-6f), $"uv points: moved together, {others} others moved");
+    UvKit.Paste(m, start);
+    // Seams: the same model vertex elsewhere on the page is not picked with it
+    int seams = 0;
+    foreach (var c in corners)
+    {
+        var tog = UvKit.Together(m, new[] { c }, islands).ToHashSet();
+        int v = (int)m.Faces[c.Face].Index(c.Corner);
+        if (corners.Any(o => !tog.Contains(o) && (int)m.Faces[o.Face].Index(o.Corner) == v && Vector2.Distance(At(o), At(c)) > 0.002f)) seams++;
+    }
+    Console.WriteLine($"uv points: {seams} corners sit on a seam");
+    // Edges: both ends
+    var ends = UvKit.EdgeEnds(m, new[] { new UvCorner(pick.Face, m.Faces[pick.Face].Corners - 1) }).ToList();
+    Check(ends.Count == 2 && ends[0].Corner == m.Faces[pick.Face].Corners - 1 && ends[1].Corner == 0, "uv points: an edge's ends wrap round the face");
+    // Turn a quarter four times, flip twice, scale and back: where it started
+    var two = UvKit.Together(m, new[] { pick, ends[0] }, islands);
+    for (int i = 0; i < 4; i++) UvKit.RotateCorners(m, two, 90, null, 2);
+    UvKit.FlipCorners(m, two, true); UvKit.FlipCorners(m, two, true);
+    UvKit.ScaleCorners(m, two, new Vector2(2, 0.5f)); UvKit.ScaleCorners(m, two, new Vector2(0.5f, 2));
+    Check(UvKit.Copy(m).Zip(start).All(p => MathF.Abs(p.First - p.Second) < 1e-4f), "uv points: turned, flipped and sized there and back");
+    UvKit.Paste(m, start);
+    // Split parts the faces at the point, Weld joins them again
+    int parted = UvKit.Split(m, shared, 1f / 256);
+    Check(parted == 1 && UvKit.Together(m, new[] { pick }).Count == 1, $"uv points: split parts the point ({parted})");
+    Check(shared.All(c => Vector2.Distance(At(c), new Vector2(start[c.Face * 8 + c.Corner * 2], start[c.Face * 8 + c.Corner * 2 + 1])) < 2.2f / 256), "uv points: each by a pixel or two");
+    Check(shared.All(c => UvKit.Together(m, new[] { c }).Count == 1), "uv points: split parts faces lying on top of each other too");
+    int joined = UvKit.Weld(m, shared, 4.5f / 256);
+    Check(joined == 1 && UvKit.Together(m, new[] { pick }).Count == shared.Count, $"uv points: weld joins them ({joined})");
+    UvKit.Paste(m, start);
+    // Weld closes a seam: corners of one model vertex at two places go to one
+    var seam = corners.GroupBy(c => (int)m.Faces[c.Face].Index(c.Corner)).FirstOrDefault(g => g.Select(At).Any(p => Vector2.Distance(p, At(g.First())) > 0.002f));
+    if (seam != null)
+    {
+        var list = seam.ToList();
+        Check(UvKit.Weld(m, list) == 1 && list.All(c => Vector2.Distance(At(c), At(list[0])) < 1e-6f), $"uv points: weld closes a seam of {list.Count} corners");
+        UvKit.Paste(m, start);
+    }
+    else Console.WriteLine("uv points: no seam to weld on this model");
+    UvKit.SnapCorners(m, shared, 256, 256);
+    var sp = At(pick) * 256;
+    Check(MathF.Abs(sp.X - MathF.Round(sp.X)) < 1e-3f && MathF.Abs(sp.Y - MathF.Round(sp.Y)) < 1e-3f, "uv points: snapped to a pixel corner");
+    UvKit.Paste(m, start);
+}
+
 void UvAndPaint()
 {
     var f = game.Find(@"cars\rc\body.prm");
@@ -1221,6 +1410,9 @@ void UvAndPaint()
     Check(Vector2.Distance(UvKit.Centre(m, all), c0) < 1e-3f && UvKit.Copy(m).Zip(before).All(p => MathF.Abs(p.First - p.Second) < 1e-3f), "uv: turn and back");
     UvKit.Flip(m, all, true); UvKit.Flip(m, all, true);
     Check(UvKit.Copy(m).Zip(before).All(p => MathF.Abs(p.First - p.Second) < 1e-4f), "uv: flip twice is nothing");
+    UvPoints(m, islands);
+    Check(UvKit.Copy(m).Zip(before).All(p => MathF.Abs(p.First - p.Second) < 1e-4f), "uv points: the faces are back");
+    UvKit.Paste(m, before);
     UvKit.Fit(m, all, new Vector2(0.25f), new Vector2(0.75f));
     var (lo, hi) = UvKit.Bounds(m, all);
     Check(lo.X >= 0.249f && hi.X <= 0.751f && lo.Y >= 0.249f && hi.Y <= 0.751f && (MathF.Abs(hi.X - lo.X - 0.5f) < 0.01f || MathF.Abs(hi.Y - lo.Y - 0.5f) < 0.01f), $"uv: fit into a box {lo} {hi}");
@@ -1341,10 +1533,26 @@ if (game.Find("cars\\rc\\parameters.txt") != null)
 }
 switch (mode)
 {
-    case "read": ReadPass(); Installer(); UvAndPaint(); CornersByHand(); DevKit(); break;
+    case "read": ReadPass(); Installer(); UvAndPaint(); CornersByHand(); ReviewFixes(); DevKit(); break;
+    case "review": ReviewFixes(); break;
     case "write": WritePass(); break;
     case "fit": Fit(); break;
     case "hull": HullPass(); break;
+    case "thumbs":
+        {
+            // RvStudio.Tests thumbs <Re-Volt folder> <out> [size] [cars...]   car list pictures, big, into out (reads the game only)
+            var outDir = args[2];
+            int size = args.Length > 3 ? int.Parse(args[3]) : 256;
+            Directory.CreateDirectory(outDir);
+            var cars = args.Length > 4 ? args[4..] : game.CarFolders().Take(12).ToArray();
+            foreach (var folder in cars)
+            {
+                using var b = Thumbnail.OfCar(new Car(game, folder), size);
+                File.WriteAllBytes(Path.Combine(outDir, folder + ".png"), Thumbnail.Png(b));
+            }
+            Console.WriteLine("thumbnails: " + string.Join(" ", cars));
+            break;
+        }
     case "curve":
         {
             // The schedule of the scripted RVGL run: throttle, coast, throttle, then full lock

@@ -1094,26 +1094,17 @@ public static partial class AutoScenario
         w.StopDrive();
         await Wait(50);
 
-        // The other grounds, and the one that isn't in the list
-        w.RaceGroundIndex = 2;
+        // The one race here: School playground, very long, hills and surfaces, no walls
         w.RaceOpponents = 1;
         w.StartRace();
-        Check(d.Race!.Track.Ground == RaceGround.Ramp, "Ramp in the list");
+        Check(d.Race!.Track.Ground == RaceGround.Playground && d.Race.Track.Name == "School playground", "the race is the School playground: " + d.Race.Track.Name);
+        Check(d.Race.Track.Length > 100000, "and very long: " + d.Race.Track.Length);
+        Check(d.Race.Track.Band.Distinct().Count() > 5, "with many surfaces: " + d.Race.Track.Band.Distinct().Count());
+        float lo = d.Race.Track.Points.Min(q => d.Race.Track.Height(q.X, q.Z)), hi = d.Race.Track.Points.Max(q => d.Race.Track.Height(q.X, q.Z));
+        Check(hi - lo > 100, $"and hills: {hi - lo:0} high");
         await Wait(6400);
-        await GlShot(w, "race_ramp", 700);
-        w.StopDrive();
-        w.RaceGroundIndex = 1;
-        w.StartRace();
-        Check(d.Race!.Track.Ground == RaceGround.Bumpy, "Bumpy in the list");
-        await Wait(6400);
-        await GlShot(w, "race_bumpy", 700);
-        w.StopDrive();
-        w.RaceGroundIndex = 0;
-        w.StartRace(true);
-        Check(d.Race!.Track.Ground == RaceGround.Materials, "the secret surfaces track");
-        await Wait(5500);
         Check(w.HudText.Contains("On: "), "says what you drive on: " + w.HudText.Replace('\n', '|'));
-        await GlShot(w, "race_materials", 700);
+        await GlShot(w, "race_playground", 700);
         w.StopDrive();
         w.RaceOpponents = 3;
         w.StartRace();

@@ -159,6 +159,42 @@ public static class Shader
         if (withLods) m.ForOtherLods(l => One(l, o, scene, world ?? Matrix4x4.Identity));
     }
 
+    /// <summary>
+    /// For parts that turn in the game (wheels, a spinner): the light averaged over a whole turn round `axis`, so it
+    /// is the same at every angle and doesn't wobble when the part spins. Only the part itself hides light: the body
+    /// doesn't turn with it, so its shadow would wobble too.
+    /// </summary>
+    public static void ShadeSpun(Prm m, ShadeOptions? options, Vector3 axis, bool withLods = true, int steps = 12)
+    {
+        var o = options ?? new ShadeOptions();
+        var turn = axis.LengthSquared() < 1e-8f ? Vector3.UnitX : Vector3.Normalize(axis);
+        var each = o with { Rays = Math.Max(16, o.Rays / 4) };
+        void Spun(Prm p)
+        {
+            var sum = p.Faces.Select(f => new Vector3[f.Corners]).ToArray();
+            var alpha = p.Faces.Select(f => (uint[])f.Colors.Clone()).ToArray();
+            for (int s = 0; s < steps; s++)
+            {
+                var world = Matrix4x4.CreateFromAxisAngle(turn, s * MathF.Tau / steps);
+                One(p, each, new ShadeScene(new[] { (p, world) }), world);
+                for (int fi = 0; fi < p.Faces.Length; fi++)
+                    for (int k = 0; k < p.Faces[fi].Corners; k++)
+                    {
+                        uint c = p.Faces[fi].Colors[k];
+                        sum[fi][k] += new Vector3((c >> 16) & 0xFF, (c >> 8) & 0xFF, c & 0xFF);
+                    }
+            }
+            for (int fi = 0; fi < p.Faces.Length; fi++)
+                for (int k = 0; k < p.Faces[fi].Corners; k++)
+                {
+                    var a = Vector3.Clamp(sum[fi][k] / steps, Vector3.Zero, new Vector3(255));
+                    p.Faces[fi].Colors[k] = (alpha[fi][k] & 0xFF000000) | ((uint)MathF.Round(a.X) << 16) | ((uint)MathF.Round(a.Y) << 8) | (uint)MathF.Round(a.Z);
+                }
+        }
+        Spun(m);
+        if (withLods) m.ForOtherLods(Spun);
+    }
+
     /// <summary>Directions over the half sphere round +Z, more of them near the top (cosine weighted): their plain average
     /// is the light a surface gets. Even, not random: the same result each time, no speckle.</summary>
     static Vector3[] Hemisphere(int count)

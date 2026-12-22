@@ -193,7 +193,77 @@ public static class TexturePaint
 
     // ------------------------------------------------ generators ------------------------------------------------
 
-    public static readonly string[] Kinds = { "Plain colour", "Gradient", "Racing stripes", "Checks", "Carbon fibre", "Grunge and dirt", "Number", "Panel lines", "A colour per piece", "Light and shade" };
+    /// <summary>
+    /// Racing stripes laid on the car itself, not on the page: each face gets the part of the stripes its corners have in 3D.
+    /// The stripes run along the car's middle (its middle across, from the model's own shape), wherever the
+    /// texture sheet puts each piece, so mirrored or split halves and off-centre layouts all line up.
+    /// Angle turns them from lengthways (0) to across (90).
+    /// </summary>
+    static void Stripes3D(SKCanvas c, int w, int h, GenOptions o, Prm m, IList<int> faces)
+    {
+        float a = o.Angle * MathF.PI / 180, ca = MathF.Cos(a), sa = MathF.Sin(a);
+        float minX = float.MaxValue, maxX = float.MinValue, minZ = float.MaxValue, maxZ = float.MinValue;
+        foreach (var v in m.Verts) { minX = MathF.Min(minX, v.Pos.X); maxX = MathF.Max(maxX, v.Pos.X); minZ = MathF.Min(minZ, v.Pos.Z); maxZ = MathF.Max(maxZ, v.Pos.Z); }
+        float cx = (minX + maxX) / 2, cz = (minZ + maxZ) / 2;
+        // Across the stripes: 0 on the car's middle line
+        float S(System.Numerics.Vector3 p) => (p.X - cx) * ca + (p.Z - cz) * sa;
+        float reach = 0;
+        foreach (var v in m.Verts) reach = MathF.Max(reach, MathF.Abs(S(v.Pos)));
+        if (reach < 1e-4f) return;
+        // The stripes across the car as one row of pixels, from -reach to +reach
+        const int N = 2048;
+        float span = 2 * reach, sw = MathF.Max(span / N, o.Size * span), gap = sw * 0.35f, rim = sw * 0.12f;
+        var row = new SKColor[N];
+        for (int i = 0; i < N; i++)
+        {
+            float s = MathF.Abs(-reach + (i + 0.5f) * span / N);
+            row[i] = s >= gap / 2 && s <= gap / 2 + sw ? o.A
+                : s >= gap / 2 - rim && s <= gap / 2 + sw + rim ? o.B
+                : SKColors.Transparent;
+        }
+        using var strip = new SKBitmap(new SKImageInfo(N, 1, SKColorType.Rgba8888, SKAlphaType.Unpremul));
+        for (int i = 0; i < N; i++) strip.SetPixel(i, 0, row[i]);
+        // Each triangle is filled with the row laid so its corners get their own place across the car. (SkiaSharp's
+        // DrawVertices drew nothing on a bitmap here, so this works out the mapping itself)
+        foreach (var i in faces)
+        {
+            var f = m.Faces[i];
+            if (!UvKit.Textured(f)) continue;
+            for (int t = 0; t < (f.IsQuad ? 2 : 1); t++)
+            {
+                var ks = t == 0 ? new[] { 0, 1, 2 } : new[] { 0, 2, 3 };
+                if (ks.Any(k => f.Index(k) < 0 || f.Index(k) >= m.Verts.Length)) continue;
+                var x = ks.Select(k => f.U[k] * w).ToArray();
+                var y = ks.Select(k => f.V[k] * h).ToArray();
+                var s = ks.Select(k => (S(m.Verts[f.Index(k)].Pos) + reach) / span * N).ToArray();
+                float d = (x[1] - x[0]) * (y[2] - y[0]) - (x[2] - x[0]) * (y[1] - y[0]);
+                if (MathF.Abs(d) < 1e-6f) continue;
+                // Place in the row as a plane over the page: s = a x + b y + e
+                float a1 = ((s[1] - s[0]) * (y[2] - y[0]) - (s[2] - s[0]) * (y[1] - y[0])) / d;
+                float b1 = ((x[1] - x[0]) * (s[2] - s[0]) - (x[2] - x[0]) * (s[1] - s[0])) / d;
+                float e1 = s[0] - a1 * x[0] - b1 * y[0];
+                using var path = new SKPath();
+                path.MoveTo(x[0], y[0]); path.LineTo(x[1], y[1]); path.LineTo(x[2], y[2]); path.Close();
+                if (a1 * a1 + b1 * b1 < 1e-10f)
+                {
+                    // The whole triangle lies at one place across the car: one colour
+                    var col = row[Math.Clamp((int)s[0], 0, N - 1)];
+                    if (col.Alpha == 0) continue;
+                    using var solid = new SKPaint { Color = col };
+                    c.DrawPath(path, solid);
+                    continue;
+                }
+                // The page onto the row: (a x + b y + e, -b x + a y); its inverse lays the row onto the page
+                var toRow = new SKMatrix(a1, b1, e1, -b1, a1, 0, 0, 0, 1);
+                if (!toRow.TryInvert(out var toPage)) continue;
+                using var shader = SKShader.CreateBitmap(strip, SKShaderTileMode.Clamp, SKShaderTileMode.Clamp, toPage);
+                using var paint = new SKPaint { Shader = shader };
+                c.DrawPath(path, paint);
+            }
+        }
+    }
+
+    public static readonly string[] Kinds ={ "Plain colour", "Gradient", "Racing stripes", "Checks", "Carbon fibre", "Grunge and dirt", "Number", "Panel lines", "A colour per piece", "Light and shade" };
 
     /// <summary>What a generator goes by. Not every one uses everything.</summary>
     public sealed record GenOptions(SKColor A, SKColor B, float Size = 0.1f, float Angle = 0, float Amount = 1, int Seed = 1, string Text = "7");
@@ -221,9 +291,12 @@ public static class TexturePaint
                         c.DrawRect(0, 0, w, h, p);
                         break;
                     }
+                case 2 when m != null && faces != null && faces.Any(i => UvKit.Textured(m.Faces[i])):
+                    Stripes3D(c, w, h, o, m, faces);
+                    break;
                 case 2:
                     {
-                        // Two stripes down the middle with a gap, as on a race car; Size is a stripe's width
+                        // No model: two stripes down the middle of the page with a gap; Size is a stripe's width
                         c.Save();
                         c.RotateDegrees(o.Angle, w / 2f, h / 2f);
                         float sw = MathF.Max(1, o.Size * w), gap = sw * 0.35f;

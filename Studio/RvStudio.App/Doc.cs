@@ -965,7 +965,7 @@ public sealed partial class Doc
         if (D == null) return;
         Sim = new CarSim(D.Clone(), Hull?.Clone()) { Ground = ground };
         Sim.Reset();
-        AerialBend = AerialBendVel = Vector3.Zero;
+        AerialBend = AerialBendVel = lastVel = Vector3.Zero;
     }
     // ---- A race: the player's car is the Sim above, everyone else's parts come from here ----
 
@@ -975,7 +975,8 @@ public sealed partial class Doc
     public void StartRace(int track, RaceGround ground, int opponents, int laps, float skill, bool sameCar, bool aiDrives)
     {
         if (D == null || Car == null) return;
-        var race = new Race(RaceTrack.Make(track, ground), laps) { AiDrivesPlayer = aiDrives };
+        // One race here: the School playground (the road and ground lists are gone)
+        var race = new Race(RaceTrack.Playground(), laps) { AiDrivesPlayer = aiDrives };
         var clean = D.Clone();
         race.Add(D.Name, Car.Folder, clean, Hull?.Clone(), true);
         raceModels.Clear();
@@ -999,7 +1000,8 @@ public sealed partial class Doc
         race.Grid();
         Race = race;
         Sim = race.Player.Sim;
-        AerialBend = AerialBendVel = Vector3.Zero;
+        // Nothing of the last run comes along: its speed would kick the aerial at the start
+        AerialBend = AerialBendVel = lastVel = Vector3.Zero;
     }
 
     /// <summary>A model of a car in the race, without touching the open one's models</summary>

@@ -42,10 +42,10 @@ at. Try it shows what a change would do before you make it. There's a unit conve
 
 ## Race
 
-Race here (F7, or the Run tab) puts you against CPU cars on a built-in road: Oval, Park or Hairpins, with stock cars closest in
-speed to yours, or all copies of your own. Every car uses the same physics as Drive here. The CPU driver reads the road's bends
-and plans its speed; its corrections for sliding work as the game's do, from each car's own AI values, so you can watch them at
-work, also on your own car (I lets the AI drive). The driver, road and walls are this editor's own, not the game's: AI nodes,
+Race here (F7, or the Run tab) puts you against CPU cars on the School playground: a long blank course over hills, whose
+ground changes material along the way, with stock cars closest in speed to yours, or all copies of your own. Every car uses
+the same physics as Drive here. The CPU driver reads the road's bends and plans its speed; its corrections for sliding work as the game's do, from each car's own AI values, so you can watch them at
+work, also on your own car (I lets the AI drive). The driver and the course are this editor's own, not the game's: AI nodes,
 track polygons and materials aren't here, so times don't compare with RVGL.
 
 ## Shading and normals
@@ -102,6 +102,8 @@ over it, and the car in the 3D view changes as you work.
 - *Faces*: click, Shift, Ctrl, a box, or double click for a whole piece. Drag them to move, use the corners to size and
   the round handle to turn. You can also flip, snap to pixels, fit to the page, project from the side, top or front,
   *Unwrap by sides*, and pack the pieces.
+- *Points and edges*: 1, 2 and 3 pick points, edges or faces. Points and edges move, size and turn the same way. A point
+  shared by faces of one piece moves as one; *Weld* joins points, *Split* parts them.
 - *Save the layout as a picture* gives a template to paint over in another editor.
 - *Painting*: brush, an eraser that brings the original back, fill and colour pick, optionally kept inside the selected
   faces.
@@ -186,3 +188,8 @@ Saving tests write: use a copy of the Re-Volt folder.
     RvCarStudio -rvpath <copy> --auto <folder for pictures>      the real window: every car, tab, tool, mouse on the view, drive
     RvCarStudio -rvpath <copy> --corners <folder for pictures>   only painting corner colours and see-through
     RvCarStudio -rvpath <folder> --look <folder for pictures>    only the looks: every page, dialog and menu in Dark and Light
+
+## Thanks
+
+To Burner94, CityWalker, Halogaland, MythicMonkey, Nero and Skarma, for the tips and bug reports behind RV Car Studio
+since 2011. The tips in Easy mode come from the old version, each with its writer's name.

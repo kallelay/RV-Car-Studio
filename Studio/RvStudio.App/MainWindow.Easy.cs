@@ -148,6 +148,9 @@ public sealed partial class MainWindow
             p.Note("By Kallel A.Y (theKDL). GPL v3. Re-Volt is a trademark of its owners.");
             p.Note("This is the Easy mode: the Car Studio as it was. Pro editor, above, has everything.");
             p.Button("Guide and calculations", () => { SetMode(true); ShowGuide(); }, "Opens in Pro mode (F1)");
+            p.Header("Thanks");
+            p.Note(Thanks);
+            p.Note("The tips in Easy mode come from the old version, each with its writer's name.");
         }));
         Mode("Console", Own("Console", p =>
         {
@@ -160,6 +163,9 @@ public sealed partial class MainWindow
         EasyBox.SelectionChanged += (_, _) => { if (!easyPicking && EasyBox.SelectedIndex >= 0) EasyGo(EasyBox.SelectedIndex); };
         foreach (var t in Tabs.Items.OfType<TabItem>().Where(t => (t.Header as string)?.StartsWith("Easy: ") == true)) t.IsVisible = false;
     }
+
+    /// <summary>Who helped (the About page, Help > About)</summary>
+    public const string Thanks = "Thanks to Burner94, CityWalker, Halogaland, MythicMonkey, Nero and Skarma, for the tips and bug reports behind RV Car Studio since 2011.";
 
     async Task ReloadCar()
     {

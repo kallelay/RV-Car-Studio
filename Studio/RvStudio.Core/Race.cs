@@ -2,11 +2,12 @@ using System.Numerics;
 
 namespace RvStudio.Core;
 
-public enum RaceGround { Plain, Bumpy, Ramp, Materials }
+public enum RaceGround { Plain, Bumpy, Ramp, Materials, Playground }
 
 /// <summary>A built-in closed road, walled on both sides</summary>
 public sealed class RaceTrack
 {
+    /// <summary>The older test roads, for the tests only: the race here is the School playground</summary>
     public static readonly string[] Names = { "Oval", "Park", "Hairpins" };
     /// <summary>What the list offers. Materials isn't in it</summary>
     public static readonly string[] GroundNames = { "Plain", "Bumpy", "Ramp" };
@@ -32,6 +33,8 @@ public sealed class RaceTrack
     {
         RaceGround.Bumpy => 7f * MathF.Sin(x * 0.012f) * MathF.Sin(z * 0.009f),
         RaceGround.Ramp when Math.Abs(x) < Width && z > RampFrom && z < RampTo => -(z - RampFrom) * RampSlope,
+        // Long rolling hills with small bumps on them (Y goes down: the negative is up)
+        RaceGround.Playground => -(90f * MathF.Sin(x * 0.0011f + 0.5f) * MathF.Cos(z * 0.0009f) + 22f * MathF.Sin(x * 0.004f) * MathF.Sin(z * 0.0037f)),
         _ => 0
     };
 
@@ -78,7 +81,7 @@ public sealed class RaceTrack
 
     public Material SurfaceAt(float x, float z)
     {
-        if (Ground != RaceGround.Materials) return Material.Default;
+        if (Band.Length == 0) return Material.Default;
         return bandAt.TryGetValue(((int)MathF.Floor(x / BandCell), (int)MathF.Floor(z / BandCell)), out var b) ? Material.Track[b] : Material.Default;
     }
 
@@ -96,6 +99,37 @@ public sealed class RaceTrack
                 bandAt[((int)MathF.Floor(p.X / BandCell), (int)MathF.Floor(p.Z / BandCell))] = Band[i];
             }
         }
+    }
+
+    /// <summary>
+    /// The race here: School playground, a very long course over an open ground with hills, the surface changing every
+    /// few car lengths (tarmac, grass, gravel and the rest of the game's), no walls
+    /// </summary>
+    public static RaceTrack Playground()
+    {
+        var p = new (float X, float Z)[28];
+        for (int k = 0; k < p.Length; k++)
+        {
+            float a = MathF.Tau * k / p.Length;
+            float r = 14000 + 3500 * MathF.Sin(3 * a) + 1800 * MathF.Sin(7 * a + 1);
+            p[k] = (r * MathF.Cos(a) * 1.4f - 14000 * 1.4f, r * MathF.Sin(a));
+        }
+        var t = new RaceTrack { Name = "School playground", Ground = RaceGround.Playground, Width = 1100 };
+        t.Build(p);
+        int count = Material.Track.Length;
+        t.Band = new int[t.Points.Length];
+        for (int i = 0; i < t.Points.Length; i++)
+        {
+            t.Band[i] = (int)(t.Distance[i] / 4000) % count;
+            var side = Side(t.Tangents[i]);
+            for (float off = -t.Width * 0.6f; off <= t.Width * 0.6f; off += BandCell * 0.5f)
+            {
+                var q = t.Points[i] + side * off;
+                t.bandAt[((int)MathF.Floor(q.X / BandCell), (int)MathF.Floor(q.Z / BandCell))] = t.Band[i];
+            }
+        }
+        t.World = new CollWorld(t.Height, 30, t.SurfaceAt);
+        return t;
     }
 
     public static RaceTrack Make(int which, RaceGround ground = RaceGround.Plain)

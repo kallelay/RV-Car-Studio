@@ -232,6 +232,157 @@ public static class UvKit
         return y + row + margin <= 1 ? r : null;
     }
 
+    // ------------------------------------------------ points and edges ------------------------------------------------
+    // The texture is kept per face corner. A point on the page shared by several faces of one piece is one point to the
+    // user: picking it picks all those corners, so they move together and the piece stays whole. Seams (the same model
+    // vertex at two places on the page) stay apart unless welded.
+
+    const float Same = 1f / 4096;
+
+    static bool SamePlace(Vector2 a, Vector2 b) => MathF.Abs(a.X - b.X) <= Same && MathF.Abs(a.Y - b.Y) <= Same;
+
+    /// <summary>The corners picked, with every corner of the same piece at the same place on the page</summary>
+    public static List<UvCorner> Together(Prm m, IEnumerable<UvCorner> picked, List<List<int>>? islands = null)
+    {
+        var list = picked.Where(c => c.Face >= 0 && c.Face < m.Faces.Length && c.Corner < m.Faces[c.Face].Corners).Distinct().ToList();
+        if (list.Count == 0) return list;
+        islands ??= Islands(m);
+        var islandOf = new Dictionary<int, int>();
+        for (int i = 0; i < islands.Count; i++) foreach (var f in islands[i]) islandOf[f] = i;
+        var result = new HashSet<UvCorner>(list);
+        foreach (var c in list)
+        {
+            if (!islandOf.TryGetValue(c.Face, out var isl)) continue;
+            var at = Uv(m.Faces[c.Face], c.Corner);
+            foreach (var f in islands[isl])
+                for (int k = 0; k < m.Faces[f].Corners; k++)
+                    if (SamePlace(Uv(m.Faces[f], k), at)) result.Add(new UvCorner(f, k));
+        }
+        return result.ToList();
+    }
+
+    /// <summary>The two ends of each edge (a face and the corner it starts at, going round to the next)</summary>
+    public static IEnumerable<UvCorner> EdgeEnds(Prm m, IEnumerable<UvCorner> edges)
+    {
+        foreach (var e in edges)
+        {
+            if (e.Face < 0 || e.Face >= m.Faces.Length) continue;
+            int n = m.Faces[e.Face].Corners;
+            yield return new UvCorner(e.Face, e.Corner % n);
+            yield return new UvCorner(e.Face, (e.Corner + 1) % n);
+        }
+    }
+
+    public static (Vector2 Min, Vector2 Max) BoundsOf(Prm m, IEnumerable<UvCorner> corners)
+    {
+        Vector2 lo = new(float.MaxValue), hi = new(float.MinValue);
+        foreach (var (f, c) in corners) { var p = Uv(m.Faces[f], c); lo = Vector2.Min(lo, p); hi = Vector2.Max(hi, p); }
+        return lo.X > hi.X ? (default, default) : (lo, hi);
+    }
+
+    public static Vector2 CentreOf(Prm m, IEnumerable<UvCorner> corners) { var (lo, hi) = BoundsOf(m, corners); return (lo + hi) / 2; }
+
+    /// <summary>Each corner given through `map`, once</summary>
+    public static void MapCorners(Prm m, IEnumerable<UvCorner> corners, Func<Vector2, Vector2> map)
+    {
+        foreach (var (f, c) in corners.Distinct().ToList()) SetUv(m.Faces[f], c, map(Uv(m.Faces[f], c)));
+    }
+
+    public static void MoveCorners(Prm m, IEnumerable<UvCorner> corners, Vector2 by) => MapCorners(m, corners, p => p + by);
+
+    public static void ScaleCorners(Prm m, IEnumerable<UvCorner> corners, Vector2 by, Vector2? about = null)
+    {
+        var list = corners.ToList();
+        var o = about ?? CentreOf(m, list);
+        MapCorners(m, list, p => o + (p - o) * by);
+    }
+
+    public static void RotateCorners(Prm m, IEnumerable<UvCorner> corners, float degrees, Vector2? about = null, float aspect = 1)
+    {
+        var list = corners.ToList();
+        var o = about ?? CentreOf(m, list);
+        float a = degrees * MathF.PI / 180, cs = MathF.Cos(a), sn = MathF.Sin(a);
+        MapCorners(m, list, p =>
+        {
+            var d = (p - o) * new Vector2(aspect, 1);
+            return o + new Vector2((d.X * cs - d.Y * sn) / aspect, d.X * sn + d.Y * cs);
+        });
+    }
+
+    public static void FlipCorners(Prm m, IEnumerable<UvCorner> corners, bool across)
+    {
+        var list = corners.ToList();
+        var o = CentreOf(m, list);
+        MapCorners(m, list, p => across ? new Vector2(2 * o.X - p.X, p.Y) : new Vector2(p.X, 2 * o.Y - p.Y));
+    }
+
+    public static void SnapCorners(Prm m, IEnumerable<UvCorner> corners, int w, int h) =>
+        MapCorners(m, corners, p => new Vector2(MathF.Round(p.X * w) / w, MathF.Round(p.Y * h) / h));
+
+    /// <summary>
+    /// Joins the picked corners: those of one model vertex go to one place (their middle), closing a seam. With no
+    /// vertex picked twice, or all of them within `near` of each other (one spot, as after Split), all of them go to one
+    /// place. Gives how many places were joined
+    /// </summary>
+    public static int Weld(Prm m, IEnumerable<UvCorner> corners, float near = 0)
+    {
+        var list = corners.Distinct().ToList();
+        var groups = list.GroupBy(c => (int)m.Faces[c.Face].Index(c.Corner)).Where(g => g.Count() > 1).ToList();
+        var (lo, hi) = BoundsOf(m, list);
+        // Never two corners of one face to one place here: that would close a tiny face up
+        bool oneSpot = MathF.Max(hi.X - lo.X, hi.Y - lo.Y) <= near && list.Select(c => c.Face).Distinct().Count() == list.Count;
+        if ((groups.Count == 0 || oneSpot) && list.Count > 1) groups = list.GroupBy(_ => 0).ToList();
+        int joined = 0;
+        foreach (var g in groups)
+        {
+            var mid = g.Aggregate(Vector2.Zero, (s, c) => s + Uv(m.Faces[c.Face], c.Corner)) / g.Count();
+            if (g.All(c => SamePlace(Uv(m.Faces[c.Face], c.Corner), mid))) continue;
+            foreach (var c in g) SetUv(m.Faces[c.Face], c.Corner, mid);
+            joined++;
+        }
+        return joined;
+    }
+
+    /// <summary>
+    /// Parts the picked corners: each face's corner moves `step` (about a pixel) towards its own face's middle, so faces
+    /// that shared the point no longer do and move apart from then on. Faces lying on top of each other (wheel nuts, both
+    /// sides of a car on one picture) would go to one place again: those go round the point instead. Gives how many points
+    /// were parted
+    /// </summary>
+    public static int Split(Prm m, IEnumerable<UvCorner> corners, float step)
+    {
+        var list = corners.Distinct().ToList();
+        int parted = 0;
+        foreach (var g in list.GroupBy(c => { var p = Uv(m.Faces[c.Face], c.Corner); return ((int)MathF.Round(p.X / Same), (int)MathF.Round(p.Y / Same)); }))
+        {
+            if (g.Select(c => c.Face).Distinct().Count() < 2) continue;
+            var taken = new List<Vector2>();
+            foreach (var c in g)
+            {
+                var f = m.Faces[c.Face];
+                var mid = Vector2.Zero;
+                for (int k = 0; k < f.Corners; k++) mid += Uv(f, k);
+                mid /= f.Corners;
+                var p = Uv(f, c.Corner);
+                var d = mid - p;
+                float len = d.Length();
+                float reach = len > 1e-6f ? MathF.Min(step, len * 0.5f) : step;
+                var way = len > 1e-6f ? d / len : Vector2.UnitX;
+                var to = p + way * reach;
+                for (int n = 1; n < 720 && taken.Any(q => SamePlace(q, to)); n++)
+                {
+                    // Round the point in steps of the golden angle, slowly outwards: never the same place twice
+                    float a = n * 2.3999632f, cs = MathF.Cos(a), sn = MathF.Sin(a);
+                    to = p + new Vector2(way.X * cs - way.Y * sn, way.X * sn + way.Y * cs) * MathF.Max(reach, step * 0.5f) * (1 + n / 40f);
+                }
+                taken.Add(to);
+                SetUv(f, c.Corner, to);
+            }
+            parted++;
+        }
+        return parted;
+    }
+
     /// <summary>The part of the page the faces cover, 0 to 1 (overlaps counted once, measured on a 256 grid).</summary>
     public static float Coverage(Prm m, IEnumerable<int> faces)
     {

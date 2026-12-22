@@ -30,6 +30,9 @@ public static class Thumbnail
         return new SKBitmap(w, h, SKColorType.Bgra8888, SKAlphaType.Premul) { Pixels = to };
     }
 
+    /// <summary>Is a triangle with this screen area (Y down) turned towards the viewer: clockwise on the screen</summary>
+    public static bool FacesViewer(float screenArea) => screenArea > 0;
+
     public static SKBitmap Render(IReadOnlyList<Part> parts, int size, SKColor? background = null, float yaw = 0.75f, float pitch = 0.4f)
     {
         var bmp = new SKBitmap(size, size, SKColorType.Bgra8888, SKAlphaType.Premul);
@@ -37,6 +40,7 @@ public static class Thumbnail
         cv.Clear(background ?? new SKColor(0x2B, 0x2F, 0x36));
 
         var dir = new Vector3(MathF.Sin(yaw) * MathF.Cos(pitch), -MathF.Sin(pitch), MathF.Cos(yaw) * MathF.Cos(pitch));
+        // Y goes down in the game: up on the screen is -Y
         var right = Vector3.Normalize(Vector3.Cross(-dir, new Vector3(0, -1, 0)));
         var up = Vector3.Cross(right, -dir);
 
@@ -58,9 +62,11 @@ public static class Thumbnail
                     var pc = Vector3.Transform(m.Verts[c].Pos, part.World);
                     SKPoint S(Vector3 p) => new(Vector3.Dot(p, right), -Vector3.Dot(p, up));
                     SKPoint sa = S(pa), sb = S(pb), sc = S(pc);
-                    // The side turned away doesn't show, unless the polygon has two sides
+                    // The side turned away doesn't show, unless the polygon has two sides. A polygon's front turns clockwise
+                    // on the screen, as in the game; with the screen's Y going down, clockwise is a positive area here.
+                    // (This was the wrong way round: the list showed each car's inside, as if its normals were turned)
                     float area = (sb.X - sa.X) * (sc.Y - sa.Y) - (sb.Y - sa.Y) * (sc.X - sa.X);
-                    if (area > 0 && (f.Flags & FaceFlags.DoubleSided) == 0) continue;
+                    if (!FacesViewer(area) && (f.Flags & FaceFlags.DoubleSided) == 0) continue;
                     minX = Math.Min(minX, Math.Min(sa.X, Math.Min(sb.X, sc.X)));
                     maxX = Math.Max(maxX, Math.Max(sa.X, Math.Max(sb.X, sc.X)));
                     minY = Math.Min(minY, Math.Min(sa.Y, Math.Min(sb.Y, sc.Y)));

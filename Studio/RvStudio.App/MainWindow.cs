@@ -656,7 +656,7 @@ public sealed partial class MainWindow : Window
         run.Items.Add(Item("Test run in RVGL, dev mode (Ctrl+R reloads the car)", () => TestRunGame(true), "Shift+F5"));
         run.Items.Add(new Separator());
         run.Items.Add(Item("Drive here", () => StartDrive(SimGround.Flat), "F6"));
-        run.Items.Add(Item("Race here", () => StartRace(), "F7"));
+        run.Items.Add(Item("Race here: School playground", () => StartRace(), "F7"));
         run.Items.Add(Item("Automatic runs and report", AutoRuns));
 
         var view = new MenuItem { Header = "View", FontSize = 13 };
@@ -684,7 +684,7 @@ public sealed partial class MainWindow : Window
         help.Items.Add(Item("Documentation", OpenDocs));
         help.Items.Add(Item("Guide and calculations", ShowGuide, "F1"));
         help.Items.Add(Item("Mouse and keys", () => Say("Click: select, double click: frame it, right click: its menu. Drag a handle, or W E R then type an amount (X Y Z: axis, Enter, Esc). Right drag: turn, middle drag: pan, wheel: zoom. Arrows + PgUp/PgDn: nudge. 1 2 3 4: views. F: frame the car.")));
-        help.Items.Add(Item("About", () => Say("RV Car Studio 3 by Kallel A.Y (theKDL). GPL v3. Re-Volt is a trademark of its owners.")));
+        help.Items.Add(Item("About", () => Say("RV Car Studio 3 by Kallel A.Y (theKDL). GPL v3. Re-Volt is a trademark of its owners. " + Thanks)));
 
         var m = new Menu { Background = BarBrush, Height = 28, Padding = new Thickness(4, 0) };
         foreach (var x in new[] { file, edit, view, tools, run, help }) m.Items.Add(x);
@@ -1241,35 +1241,31 @@ public sealed partial class MainWindow : Window
     public void StartDrive(SimGround ground)
     {
         if (Doc.Car == null) return;
+        LeaveRunning();
         Doc.StartSim(ground);
         Did("Drive");
         hudBox.IsVisible = true;
-        driveCamYaw = float.NaN;
-        simLast = DateTime.UtcNow;
-        simTimer.Start();
-        View.Focus();
+        BeginSim();
         Say("Driving: arrows or WASD, or a gamepad. R to restart, Esc to leave. Space flips it when it's nearly upside down, as in the game. The original game's physics on a plain floor: Test run has the real tracks.");
     }
 
     // ---- Race here ----
-    public int RaceTrackIndex, RaceGroundIndex, RaceOpponents = 5, RaceLapsHere = 3;
+    public int RaceOpponents = 5, RaceLapsHere = 3;
     public float RaceSkill = 0.92f;
     public bool RaceSameCar, RaceAiDrives;
 
-    /// <summary>Secret: Ctrl+F7 races on the game's surfaces</summary>
+    /// <summary>The race here: School playground (Ctrl+F7 does the same)</summary>
     public void StartRace(bool materials = false)
     {
         if (Doc.Car == null) return;
-        Doc.StartRace(RaceTrackIndex, materials ? RaceGround.Materials : (RaceGround)RaceGroundIndex, RaceOpponents, RaceLapsHere, RaceSkill, RaceSameCar, RaceAiDrives);
+        LeaveRunning();
+        Doc.StartRace(0, RaceGround.Playground, RaceOpponents, RaceLapsHere, RaceSkill, RaceSameCar, RaceAiDrives);
         Did("Race");
         raceMap.Race = Doc.Race;
         raceMap.IsVisible = true;
         hudBox.IsVisible = true;
-        driveCamYaw = float.NaN;
-        simLast = DateTime.UtcNow;
-        simTimer.Start();
-        View.Focus();
-        Say("Race: arrows or WASD, or a gamepad. Space or X flips a car on its roof, R puts you back on the road, I lets the AI drive, Esc leaves. The car physics and the CPU driver follow the game's; the road and walls are this editor's own.");
+        BeginSim();
+        Say("Race: arrows or WASD, or a gamepad. Space or X flips a car on its roof, R puts you back on the road, I lets the AI drive, Esc leaves. School playground: hills and a new surface every few car lengths. The car physics and the CPU driver follow the game's.");
     }
 
     static string Clock(float seconds) => float.IsInfinity(seconds) ? "-" : $"{(int)(seconds / 60)}:{seconds % 60:00.00}";
@@ -1283,7 +1279,7 @@ public sealed partial class MainWindow : Window
         if (me.Finished) lines.Add($"FINISHED {Place(r.PlaceOf(me))} in {Clock(me.FinishTime)}");
         else lines.Add($"{Place(r.PlaceOf(me))} of {r.Cars.Count}    Lap {lap}/{r.Laps}    {Clock(r.Time)}");
         lines.Add($"{me.Sim.SpeedMph:0} mph    best lap {Clock(me.BestLap)}" + (r.AiDrivesPlayer ? "    AI driving" : ""));
-        if (r.Track.Ground == RaceGround.Materials) lines.Add("On: " + me.Sim.SurfaceName);
+        if (r.Track.Ground is RaceGround.Materials or RaceGround.Playground) lines.Add("On: " + me.Sim.SurfaceName);
         if (r.Time < 1) lines.Add("GO!");
         int n = 1;
         foreach (var c in r.Standings.Take(me.Finished ? r.Cars.Count : 4))
@@ -1309,6 +1305,71 @@ public sealed partial class MainWindow : Window
 
     float driveCamYaw = float.NaN;
     public float AutoThrottle = float.NaN, AutoSteer;
+
+    /// <summary>A drive or race started while one runs: the old one's timer stops first, nothing of it carries over</summary>
+    void LeaveRunning()
+    {
+        simTimer.Stop();
+        keys.Clear();
+    }
+
+    // Is the view drawing while the cars move: checked every half second, asked again when it stopped
+    int watchFrames;
+    DateTime watchSince;
+    string? frameError;
+
+    void BeginSim()
+    {
+        driveCamYaw = float.NaN;
+        simLast = DateTime.UtcNow;
+        watchFrames = View.FramesDrawn;
+        watchSince = simLast;
+        frameError = null;
+        simTimer.Start();
+        View.Focus();
+        SimTick(); // the camera behind the car and a frame of the new run at once, not the last picture of the old one
+    }
+
+    /// <summary>
+    /// A new frame for the view. If making one fails the race goes on and says so, and tries again on the next tick,
+    /// rather than leaving the last picture standing while the clock runs
+    /// </summary>
+    void DrawSim()
+    {
+        try
+        {
+            View.Redraw();
+            if (frameError != null) { frameError = null; Say("The 3D view draws again"); }
+        }
+        catch (Exception ex)
+        {
+            if (frameError == null)
+            {
+                frameError = ex.Message;
+                Say("The 3D view couldn't draw this frame: " + ex.Message + ". It keeps trying; Esc leaves");
+                try
+                {
+                    var logFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "RvCarStudio", "crash.log");
+                    Directory.CreateDirectory(Path.GetDirectoryName(logFile)!);
+                    File.AppendAllText(logFile, DateTime.Now.ToString("u") + "  drawing a drive or race: " + ex + Environment.NewLine + Environment.NewLine);
+                }
+                catch (Exception) { }
+            }
+        }
+        // The view may stop being asked to draw (the window hidden and shown, the graphics driver starting over): ask again
+        var now = DateTime.UtcNow;
+        if (View.FramesDrawn != watchFrames) { watchFrames = View.FramesDrawn; watchSince = now; }
+        else if ((now - watchSince).TotalSeconds > 0.5)
+        {
+            View.Revive();
+            ViewRevived++;
+            watchSince = now;
+        }
+    }
+
+    /// <summary>How often the view had to be asked again (tests)</summary>
+    public int ViewRevived;
+    public string? FrameError => frameError;
 
     void SimTick()
     {
@@ -1355,7 +1416,7 @@ public sealed partial class MainWindow : Window
         View.Distance = MathF.Sqrt(90 * 90 + 460 * 460);
         hud.Text = Doc.Race is { } running ? RaceHud(running) : $"{s.SpeedMph:0} mph   {s.SpeedMph * 1.609f:0} km/h";
         raceMap.InvalidateVisual();
-        View.Redraw();
+        DrawSim();
     }
 
     void AutoRuns()
@@ -1385,13 +1446,44 @@ public sealed partial class MainWindow : Window
     readonly DispatcherTimer shadeFinal = new() { Interval = TimeSpan.FromMilliseconds(500) };
     public int ShadeRuns;
 
-    List<Prm> ShadedModels()
+    /// <summary>What Auto shade does to the parts that turn in the game (wheels, a spinning spinner): 0 leaves them as they
+    /// are, 1 shades them evenly all round (the same at every angle, so nothing wobbles as they turn), 2 lights them
+    /// like the body, as they stand (it wobbles when they turn)</summary>
+    public int ShadeWheels = 0;
+    public static readonly string[] ShadeWheelNames = { "Leave them as they are", "Even all round", "Like the body (wobbles as they turn)" };
+
+    /// <summary>The model slots auto shade works on, each with the axis it turns round in the game (null: it doesn't turn).
+    /// A model used both as the body and as a wheel counts as the body</summary>
+    List<(int Slot, Vector3? Turns)> ShadeSlots()
     {
         var d = Doc.D!;
-        var slots = new List<int> { d.BodyModel };
-        slots.AddRange(d.Wheels.Where(w => w.Present).Select(w => w.Model));
-        if (d.Spinner.Model >= 0) slots.Add(d.Spinner.Model);
-        return slots.Distinct().Select(s => Doc.Model(s)).Where(m => m != null).Select(m => m!).ToList();
+        var r = new List<(int, Vector3?)> { (d.BodyModel, null) };
+        foreach (var w in d.Wheels.Where(w => w.Present))
+            if (w.Model != d.BodyModel) r.Add((w.Model, Vector3.UnitX));
+        if (d.Spinner.Model >= 0 && d.Spinner.Model != d.BodyModel)
+            r.Add((d.Spinner.Model, d.Spinner.AngVel != 0 && d.Spinner.Axis.LengthSquared() > 1e-8f ? d.Spinner.Axis : null));
+        var seen = new HashSet<int>();
+        return r.Where(x => x.Item1 >= 0 && seen.Add(x.Item1) && (x.Item2 == null || ShadeWheels != 0)).ToList();
+    }
+
+    void ShadeOne(Prm m, Vector3? turns, ShadeOptions opt, bool full, ShadeScene? scene, Dictionary<Prm, Matrix4x4?> worlds)
+    {
+        if (turns is { } axis && ShadeWheels == 1) Shader.ShadeSpun(m, opt, axis, full);
+        else Shader.Shade(m, opt, full, scene, worlds.TryGetValue(m, out var w) ? w : null);
+    }
+
+    List<(Prm Model, Vector3? Turns)> ShadedParts() =>
+        ShadeSlots().Select(s => (Doc.Model(s.Slot), s.Turns)).Where(x => x.Item1 != null).Select(x => (x.Item1!, x.Turns)).ToList();
+
+    List<Prm> ShadedModels() => ShadedParts().Select(x => x.Model).ToList();
+
+    List<(string, string)> ShadeSharedFiles()
+    {
+        var d = Doc.D!;
+        var files = new List<(string, string)>();
+        foreach (var (s, _) in ShadeSlots())
+            if (s is >= 0 and < 19 && Doc.SharedProblem(d.Models[s]) is { } why) files.Add((d.Models[s], why));
+        return files;
     }
 
     public async Task ShadeLive(float ambient, float sun, float occlusion)
@@ -1401,19 +1493,17 @@ public sealed partial class MainWindow : Window
         if (shadeOld == null)
         {
             shadeAsking = true;
-            var d = Doc.D;
-            var files = new List<(string, string)>();
-            var slots = new List<int> { d.BodyModel };
-            slots.AddRange(d.Wheels.Where(w => w.Present).Select(w => w.Model));
-            if (d.Spinner.Model >= 0) slots.Add(d.Spinner.Model);
-            foreach (var s in slots.Distinct())
-                if (s is >= 0 and < 19 && Doc.SharedProblem(d.Models[s]) is { } why) files.Add((d.Models[s], why));
-            var go = await AskSharedFiles(files);
+            var go = await AskSharedFiles(ShadeSharedFiles());
             shadeAsking = false;
             if (!go) return;
             Doc.Edit("Shade", () => { });
             Doc.EndGesture();
-            shadeOld = ShadedModels().ToDictionary(m => m, m => (m.Faces.Select(f => (uint[])f.Colors.Clone()).ToArray(), m.OtherLods));
+            // Every part that could be shaded, so going back also covers wheels switched on later
+            var keep = ShadeWheels;
+            ShadeWheels = 1;
+            var all = ShadedModels();
+            ShadeWheels = keep;
+            shadeOld = all.ToDictionary(m => m, m => (m.Faces.Select(f => (uint[])f.Colors.Clone()).ToArray(), m.OtherLods));
         }
         shadeFinal.Stop();
         shadeFinal.Start();
@@ -1429,13 +1519,13 @@ public sealed partial class MainWindow : Window
 
     async Task ShadeRun(bool full)
     {
-        var models = ShadedModels();
-        foreach (var m in models) Doc.DirtyModels.Add(m);
+        var parts = ShadedParts();
+        foreach (var (m, _) in parts) Doc.DirtyModels.Add(m);
         var opt = ShadeNow(full ? 160 : 24);
         var (scene, worlds) = ShadeSceneNow();
         await Task.Run(() =>
         {
-            foreach (var m in models) Shader.Shade(m, opt, full, scene, worlds.TryGetValue(m, out var w) ? w : null);
+            foreach (var (m, turns) in parts) ShadeOne(m, turns, opt, full, scene, worlds);
         });
         ShadeRuns++;
         Doc.ModelVersion++;
@@ -1472,14 +1562,8 @@ public sealed partial class MainWindow : Window
 
     public async Task ShadeAsked(float ambient, float sun, float occlusion)
     {
-        if (Doc.D is not { } d) return;
-        var files = new List<(string, string)>();
-        var slots = new List<int> { d.BodyModel };
-        slots.AddRange(d.Wheels.Where(w => w.Present).Select(w => w.Model));
-        if (d.Spinner.Model >= 0) slots.Add(d.Spinner.Model);
-        foreach (var s in slots.Distinct())
-            if (s is >= 0 and < 19 && Doc.SharedProblem(d.Models[s]) is { } why) files.Add((d.Models[s], why));
-        if (!await AskSharedFiles(files)) return;
+        if (Doc.D == null) return;
+        if (!await AskSharedFiles(ShadeSharedFiles())) return;
         DoAutoShade(ambient, sun, occlusion);
     }
 
@@ -1517,20 +1601,22 @@ public sealed partial class MainWindow : Window
     /// <summary>Rewrite the vertex normals of the car's main models. Undo takes it back</summary>
     public async Task RewriteNormals(ShadeSmooth mode, float angle)
     {
-        if (Doc.D is not { } d) return;
-        var files = new List<(string, string)>();
-        var slots = new List<int> { d.BodyModel };
-        slots.AddRange(d.Wheels.Where(w => w.Present).Select(w => w.Model));
-        if (d.Spinner.Model >= 0) slots.Add(d.Spinner.Model);
-        foreach (var s in slots.Distinct())
-            if (s is >= 0 and < 19 && Doc.SharedProblem(d.Models[s]) is { } why) files.Add((d.Models[s], why));
+        if (Doc.D == null) return;
+        var keep = ShadeWheels;
+        ShadeWheels = 1;
+        var files = ShadeSharedFiles();
+        ShadeWheels = keep;
         if (!await AskSharedFiles(files)) return;
         DoRewriteNormals(mode, angle);
     }
 
     public void DoRewriteNormals(ShadeSmooth mode, float angle)
     {
+        // Normals don't wobble as a wheel turns: all the main models, whatever auto shade does with the wheels
+        var keep = ShadeWheels;
+        ShadeWheels = 1;
         var models = ShadedModels();
+        ShadeWheels = keep;
         int before = models.Sum(m => m.Verts.Length);
         bool ok = true;
         Doc.EditModels("Vertex normals", models, () =>
@@ -1547,20 +1633,16 @@ public sealed partial class MainWindow : Window
         (shadeA, shadeS, shadeO) = (ambient, sun, occlusion);
         var opt = ShadeNow(160);
         var (scene, worlds) = ShadeSceneNow();
-        var slots = new List<int> { d.BodyModel };
-        slots.AddRange(d.Wheels.Where(w => w.Present).Select(w => w.Model));
-        if (d.Spinner.Model >= 0) slots.Add(d.Spinner.Model);
         int n = 0;
-        foreach (var slot in slots.Distinct())
-            if (Doc.Model(slot) is { } m)
-            {
-                Shader.Shade(m, opt, true, scene, worlds.TryGetValue(m, out var world) ? world : null);
-                Doc.DirtyModels.Add(m);
-                n++;
-            }
+        foreach (var (m, turns) in ShadedParts())
+        {
+            ShadeOne(m, turns, opt, true, scene, worlds);
+            Doc.DirtyModels.Add(m);
+            n++;
+        }
         Doc.ModelVersion++;
         Doc.Touch();
-        Say($"Shaded {n} models. See it, then Save to keep it (the first version stays as .bak)");
+        Say($"Shaded {n} models" + (ShadeWheels == 0 ? ", the wheels left as they are" : ShadeWheels == 1 ? ", the wheels evenly all round" : "") + ". See it, then Save to keep it (the first version stays as .bak)");
         Did("Shade");
     }
 

@@ -35,6 +35,7 @@ sealed class GpuMesh
     public uint Vao, Vbo, LineVao, LineVbo;
     public int Version = -1;
     public int LineCount;
+    public long LastUsed;
     public readonly List<(int Pass, bool Textured, bool Env, int First, int Count)> Batches = new();
 }
 
@@ -1089,8 +1090,13 @@ public sealed partial class Viewport : OpenGlControlBase, Avalonia.Rendering.ICu
         }
     }
 
+    /// <summary>How many frames were made (tests: the view keeps up)</summary>
+    public int FramesBuilt;
+
     Frame Build(bool clean)
     {
+        if (TestFailBuild) throw new InvalidOperationException("test: no frame");
+        FramesBuilt++;
         var f = new Frame
         {
             Target = Target, Eye = Eye(), Distance = Distance, Ortho = OrthoOn,
@@ -1352,7 +1358,8 @@ public sealed partial class Viewport : OpenGlControlBase, Avalonia.Rendering.ICu
 
     // ---- The race: other cars, the road, walls ----
     RaceTrack? builtTrack;
-    readonly List<LineVertex> roadTris = new(), wallTris = new();
+    // New lists for each track: a frame made before keeps the road it was made with
+    List<LineVertex> roadTris = new(), wallTris = new();
 
     static void Quad(List<LineVertex> l, Vector3 a, Vector3 b, Vector3 c, Vector3 d, uint col)
     {
@@ -1362,8 +1369,8 @@ public sealed partial class Viewport : OpenGlControlBase, Avalonia.Rendering.ICu
     void BuildTrack(RaceTrack t)
     {
         builtTrack = t;
-        roadTris.Clear();
-        wallTris.Clear();
+        roadTris = new();
+        wallTris = new();
         const float RoadY = 0.1f, WallHeight = 34, Kerb = 44;
         uint road = Rgba(66, 68, 74), road2 = Rgba(60, 62, 68), red = Rgba(205, 45, 40), white = Rgba(232, 232, 232);
         uint wallA = Rgba(225, 225, 228), wallB = Rgba(40, 90, 200);
@@ -1376,7 +1383,7 @@ public sealed partial class Viewport : OpenGlControlBase, Avalonia.Rendering.ICu
         }
         float h = t.Width / 2;
         // Hills need more points across the road to follow them
-        int across = t.Ground is RaceGround.Bumpy or RaceGround.Ramp ? 8 : 1;
+        int across = t.Ground is RaceGround.Bumpy or RaceGround.Ramp or RaceGround.Playground ? 8 : 1;
         for (int i = 0; i < n; i++)
         {
             int j = i + 1;
@@ -1395,6 +1402,7 @@ public sealed partial class Viewport : OpenGlControlBase, Avalonia.Rendering.ICu
             const float Over = 0.6f;
             Quad(roadTris, At(i, h - Kerb, Over), At(j, h - Kerb, Over), At(j, h, Over), At(i, h, Over), kerb);
             Quad(roadTris, At(i, -h, Over), At(j, -h, Over), At(j, -h + Kerb, Over), At(i, -h + Kerb, Over), kerb);
+            if (t.Ground == RaceGround.Playground) continue; // an open playground: no walls
             uint wall = i / 3 % 2 == 0 ? wallA : wallB;
             foreach (var side in new[] { h, -h })
             {
@@ -1421,7 +1429,7 @@ public sealed partial class Viewport : OpenGlControlBase, Avalonia.Rendering.ICu
     {
         if (builtTrack != race.Track) BuildTrack(race.Track);
         f.Ground = roadTris;
-        f.GroundDepth = race.Track.Ground is RaceGround.Bumpy or RaceGround.Ramp;
+        f.GroundDepth = race.Track.Ground is RaceGround.Bumpy or RaceGround.Ramp or RaceGround.Playground;
         f.Solid.AddRange(wallTris);
         f.Background = new Vector3(0.50f, 0.66f, 0.86f);
         foreach (var c in race.Cars)
@@ -1652,6 +1660,7 @@ void main() { fragColor = uOverride.a > 0.0 ? uOverride : vColor; }";
     unsafe GpuMesh Mesh(Prm m, int version)
     {
         if (!meshes.TryGetValue(m, out var g)) meshes[m] = g = new GpuMesh();
+        g.LastUsed = Environment.TickCount64;
         if (g.Version == version) return g;
         g.Version = version;
         g.Batches.Clear();
@@ -1942,11 +1951,17 @@ void main() { fragColor = uOverride.a > 0.0 ? uOverride : vColor; }";
     }
 
     public int FramesDrawn;
+    /// <summary>Time spent drawing, in Stopwatch ticks (tests)</summary>
+    public long DrawTicks;
+    /// <summary>Where the last frame drawn looked (tests: a frame from now, not an old one)</summary>
+    public Vector3 LastDrawnTarget;
 
     protected override unsafe void OnOpenGlRender(GlInterface gi, int fb)
     {
         if (gl == null) return;
-        var f = frame ?? Build(false);
+        long drawStart = System.Diagnostics.Stopwatch.GetTimestamp();
+        Frame? f = frame;
+        if (f == null) { try { f = Build(false); } catch (Exception) { return; } }
         float scale = (float)(VisualRoot?.RenderScaling ?? 1);
         int w = Math.Max(1, (int)(Bounds.Width * scale)), h = Math.Max(1, (int)(Bounds.Height * scale));
         try
@@ -1965,8 +1980,38 @@ void main() { fragColor = uOverride.a > 0.0 ? uOverride : vColor; }";
             Avalonia.Threading.Dispatcher.UIThread.Post(() => Status?.Invoke("3D error: " + ex.Message));
         }
         FramesDrawn++;
+        DrawTicks += System.Diagnostics.Stopwatch.GetTimestamp() - drawStart;
+        LastDrawnTarget = f.Target;
+        if (Environment.TickCount64 - lastDrop > 5000) { lastDrop = Environment.TickCount64; DropUnused(); }
         if (doc.Sim != null) RequestNextFrameRendering();
     }
+
+    /// <summary>
+    /// Models not drawn for a while leave the graphics card: each race loads the other cars' models again, and another
+    /// car opened leaves the last one's, so they would only pile up
+    /// </summary>
+    void DropUnused()
+    {
+        if (gl == null) return;
+        long now = Environment.TickCount64;
+        foreach (var (m, g) in meshes.Where(x => now - x.Value.LastUsed > 10000).ToList())
+        {
+            if (g.Vao != 0) { gl.DeleteVertexArray(g.Vao); gl.DeleteBuffer(g.Vbo); gl.DeleteVertexArray(g.LineVao); gl.DeleteBuffer(g.LineVbo); }
+            meshes.Remove(m);
+        }
+    }
+
+    long lastDrop;
+    public int MeshesOnCard => meshes.Count;
+
+    /// <summary>Asks the view to draw again, in case it stopped being asked (the drive checks every half second)</summary>
+    public void Revive()
+    {
+        RequestNextFrameRendering();
+    }
+
+    /// <summary>Tests: making a frame fails while this is set</summary>
+    public bool TestFailBuild;
 
     unsafe void RunCapture()
     {
