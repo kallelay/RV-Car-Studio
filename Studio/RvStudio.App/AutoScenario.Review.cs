@@ -355,6 +355,40 @@ public static partial class AutoScenario
         Check(t.PickedCorners().Contains(pick), "UV: a box picks the points inside: " + t.PickedPoints.Count);
         SaveWin(t, "uv_points_box");
 
+        // F frames the pick, or the page with nothing picked; A and Ctrl+A pick everything
+        t.Canvas.FitPage();
+        double pageZoom = t.Canvas.Zoom;
+        var pageAt = t.Canvas.Origin;
+        var middle = new Avalonia.Point(t.Canvas.Bounds.Width / 2, t.Canvas.Bounds.Height / 2);
+        t.PickedPoints.Clear(); t.PickedPoints.Add(pick);
+        await KeyTo(t, 0x46);
+        var there = t.Canvas.ToScreen(At(m, pick));
+        Check(t.Canvas.Zoom > pageZoom * 2 && Math.Abs(there.X - middle.X) < 2 && Math.Abs(there.Y - middle.Y) < 2, $"UV: F frames the picked point: zoom {pageZoom:0.0} to {t.Canvas.Zoom:0.0}, at {there} of {middle}");
+        SaveWin(t, "uv_point_framed");
+        t.SetPickMode(UvPick.Edges);
+        t.PickedEdges.Clear(); t.PickedEdges.Add(new UvCorner(pick.Face, pick.Corner));
+        await KeyTo(t, 0x46);
+        Avalonia.Point s0 = t.Canvas.ToScreen(At(m, pick)), s1 = t.Canvas.ToScreen(At(m, other));
+        var all = new Avalonia.Rect(t.Canvas.Bounds.Size);
+        Check(t.Canvas.Zoom > pageZoom && all.Contains(s0) && all.Contains(s1) && Math.Abs((s0.X + s1.X) / 2 - middle.X) < 2, $"UV: F frames the picked edge: {s0} {s1}");
+        t.SetPickMode(UvPick.Faces);
+        t.Picked.Clear(); t.Picked.Add(pick.Face);
+        await KeyTo(t, 0x46);
+        Check(t.Canvas.Zoom > pageZoom && Enumerable.Range(0, m.Faces[pick.Face].Corners).All(k => all.Contains(t.Canvas.ToScreen(At(m, new UvCorner(pick.Face, k))))), "UV: F frames the picked face");
+        t.ClearPick();
+        await KeyTo(t, 0x46);
+        Check(Math.Abs(t.Canvas.Zoom - pageZoom) < 1e-6 && Math.Abs(t.Canvas.Origin.X - pageAt.X) < 1e-3, "UV: F with nothing picked fits the page");
+        await KeyTo(t, 0x41);
+        Check(t.Picked.Count == t.AllFaces().Count(), "UV: A picks everything: " + t.Picked.Count);
+        t.ClearPick();
+        await KeyTo(t, 0x41, ctrl: true);
+        Check(t.Picked.Count == t.AllFaces().Count(), "UV: Ctrl+A too: " + t.Picked.Count);
+        t.SetPickMode(UvPick.Points);
+        t.ClearPick();
+        await KeyTo(t, 0x41, ctrl: true);
+        Check(t.PickedCorners().Count == t.AllFaces().Sum(f => m.Faces[f].Corners), "UV: Ctrl+A picks every point: " + t.PickedCorners().Count);
+        t.ClearPick();
+
         // Faces again: picking goes on as before
         t.SetPickMode(UvPick.Faces);
         Check(t.PickMode == UvPick.Faces, "UV: back to faces");

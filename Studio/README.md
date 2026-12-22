@@ -104,6 +104,7 @@ over it, and the car in the 3D view changes as you work.
   *Unwrap by sides*, and pack the pieces.
 - *Points and edges*: 1, 2 and 3 pick points, edges or faces. Points and edges move, size and turn the same way. A point
   shared by faces of one piece moves as one; *Weld* joins points, *Split* parts them.
+- *Keys*: A or Ctrl+A picks everything, F frames what's picked (the whole page with nothing picked), the wheel zooms.
 - *Save the layout as a picture* gives a template to paint over in another editor.
 - *Painting*: brush, an eraser that brings the original back, fill and colour pick, optionally kept inside the selected
   faces.

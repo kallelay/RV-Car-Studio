@@ -358,7 +358,7 @@ public sealed class TextureWindow : Window
             "Faces split by the way they face (sides, top, bottom, front, back), each laid flat, packed into the page");
         p.Button("Pack the pieces", () => UvEdit("Pack UVs", f => UvKit.Pack(Model!, UvKit.Islands(Model!, f))), "Lays the pieces out side by side, filling the page, all at one scale");
         p.Button("Save the layout as a picture...", async () => await ExportTemplate(), "The texture with the faces' edges on it, to paint over in another editor");
-        p.Note("Faces with nothing selected: the buttons act on all of them. Arrows nudge a pixel (Shift: 10). 1, 2, 3: pick points, edges or faces.");
+        p.Note("Faces with nothing selected: the buttons act on all of them. Arrows nudge a pixel (Shift: 10). 1, 2, 3: pick points, edges or faces. A: all. F: frame what's picked, or the page.");
 
         p.Header("Generate");
         p.Choice("Kind", TexturePaint.Kinds, () => GenKind, v => { GenKind = v; }, "What to make. Panel lines, a colour per piece and light and shade follow the faces");
@@ -829,13 +829,13 @@ public sealed class TextureWindow : Window
             case Key.L: SetTool(TexTool.Line); break;
             case Key.P: SetTool(TexTool.Polygon); break;
             case Key.Enter when Tool == TexTool.Polygon: canvas.ClosePolygon(); break;
-            case Key.A: PickAll(); break;
+            case Key.A: PickAll(); break;   // Ctrl+A too
             case Key.Escape when canvas.PolygonPoints.Count > 0: canvas.DropPolygon(); break;
             case Key.Escape: ClearPick(); break;
             case Key.D1 or Key.NumPad1 when !ctrl: SetPickMode(UvPick.Points); break;
             case Key.D2 or Key.NumPad2 when !ctrl: SetPickMode(UvPick.Edges); break;
             case Key.D3 or Key.NumPad3 when !ctrl: SetPickMode(UvPick.Faces); break;
-            case Key.F: canvas.FitPage(); break;
+            case Key.F: canvas.FramePick(); break;
             case Key.R: TurnQuarter(shift ? -90 : 90); break;
             case Key.H: FlipAcross(true); break;
             case Key.W when !ctrl: SetShowLines(!ShowLines); break;
@@ -891,6 +891,20 @@ public sealed class TextureWindow : Window
             if (b.Width < 10) b = new Size(800, 640);
             Zoom = Math.Min((b.Width - 40) / PW, (b.Height - 40) / PH);
             Origin = new Point((b.Width - PW * Zoom) / 2, (b.Height - PH * Zoom) / 2);
+            InvalidateVisual();
+        }
+
+        /// <summary>The picked points, edges or faces fill the canvas with some room round them; the whole page with nothing picked</summary>
+        public void FramePick()
+        {
+            if (w.Model is not { } m || !w.HasPick) { FitPage(); return; }
+            var (lo, hi) = w.CornerMode ? UvKit.BoundsOf(m, w.PickedCorners()) : UvKit.Bounds(m, w.Picked);
+            var b = Bounds.Size;
+            if (b.Width < 10) b = new Size(800, 640);
+            // Room for the handles; a single point shows at least 32 pixels of the texture round it
+            double pw = Math.Max((hi.X - lo.X) * PW, 32), ph = Math.Max((hi.Y - lo.Y) * PH, 32);
+            Zoom = Math.Clamp(Math.Min(Math.Max(b.Width - 140, 40) / pw, Math.Max(b.Height - 140, 40) / ph), 0.1, 64);
+            Origin = new Point(b.Width / 2 - (lo.X + hi.X) / 2 * PW * Zoom, b.Height / 2 - (lo.Y + hi.Y) / 2 * PH * Zoom);
             InvalidateVisual();
         }
 
