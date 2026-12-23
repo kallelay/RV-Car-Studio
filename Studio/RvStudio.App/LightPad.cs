@@ -53,7 +53,9 @@ public sealed class LightPad : Control
     /// <summary>The light's circle on the pad.</summary>
     public double LightSize() => Math.Max(4, Radius / 90 * R);
 
-    public override void Render(DrawingContext dc)
+    public override void Render(DrawingContext dc) => ErrorLog.KeepIn("the light", dc, Draw);
+
+    void Draw(DrawingContext dc)
     {
         var mid = Mid;
         dc.FillRectangle(Brushes.Transparent, new Rect(0, 0, Side, Side));

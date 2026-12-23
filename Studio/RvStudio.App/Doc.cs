@@ -1039,6 +1039,7 @@ public sealed partial class Doc
     public void StartSim(SimGround ground)
     {
         if (D == null) return;
+        StopSim(); // a race still there would go on in its place
         Sim = new CarSim(D.Clone(), Hull?.Clone()) { Ground = ground };
         Sim.Reset();
         AerialBend = AerialBendVel = lastVel = Vector3.Zero;
@@ -1051,11 +1052,11 @@ public sealed partial class Doc
     public void StartRace(int track, RaceGround ground, int opponents, int laps, float skill, bool sameCar, bool aiDrives)
     {
         if (D == null || Car == null) return;
+        StopSim();
         // One race here: the School playground (the road and ground lists are gone)
         var race = new Race(RaceTrack.Playground(), laps) { AiDrivesPlayer = aiDrives };
         var clean = D.Clone();
         race.Add(D.Name, Car.Folder, clean, Hull?.Clone(), true);
-        raceModels.Clear();
         if (sameCar)
         {
             for (int i = 0; i < opponents; i++)

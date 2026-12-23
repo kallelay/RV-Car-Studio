@@ -1060,7 +1060,9 @@ public sealed class TextureWindow : Window
 
         static readonly IBrush Checker1 = new SolidColorBrush(Avalonia.Media.Color.FromRgb(70, 70, 76)), Checker2 = new SolidColorBrush(Avalonia.Media.Color.FromRgb(90, 90, 96));
 
-        public override void Render(DrawingContext dc)
+        public override void Render(DrawingContext dc) => ErrorLog.KeepIn("the texture", dc, Draw);
+
+        void Draw(DrawingContext dc)
         {
             dc.FillRectangle(new SolidColorBrush(Avalonia.Media.Color.FromRgb(36, 36, 40)), new Rect(Bounds.Size));
             var page = new Rect(Origin, new Size(PW * Zoom, PH * Zoom));

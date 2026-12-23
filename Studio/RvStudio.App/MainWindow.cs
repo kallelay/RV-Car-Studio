@@ -189,6 +189,11 @@ public sealed partial class MainWindow : Window
         overlay.Children.Add(viewTip);
         overlay.Children.Add(raceMap);
         overlay.Children.Add(stockBanner);
+        // No picture from the graphics driver: said where the picture would be, until there is one
+        var noPicture = new TextBlock { TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center, MaxWidth = 380 };
+        noPictureBox.Child = noPicture;
+        View.TroubleChanged += t => { noPicture.Text = t; noPictureBox.IsVisible = t != null; };
+        overlay.Children.Add(noPictureBox);
         overlay.Children.Add(TourBox());
         // The box dragged to pick vertices
         var boxCanvas = new Canvas { IsHitTestVisible = false };
@@ -328,6 +333,13 @@ public sealed partial class MainWindow : Window
     }
 
     // --------------------------- Stock cars and shared files ---------------------------
+
+    readonly Border noPictureBox = new()
+    {
+        Background = PanelBrush, BorderBrush = LineBrush, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(Look.BigRadius), Padding = new Thickness(18, 14),
+        Margin = new Thickness(20), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, IsVisible = false, IsHitTestVisible = false
+    };
+    public bool NoPictureShown => noPictureBox.IsVisible;
 
     readonly Border stockBanner = new()
     {
@@ -1329,6 +1341,7 @@ public sealed partial class MainWindow : Window
     static string Place(int p) => p + (p % 10 == 1 && p != 11 ? "st" : p % 10 == 2 && p != 12 ? "nd" : p % 10 == 3 && p != 13 ? "rd" : "th");
 
     public string HudText => hud.Text ?? "";
+    public bool RaceMapShown => raceMap.IsVisible;
 
     public void StopDrive()
     {
@@ -1354,18 +1367,21 @@ public sealed partial class MainWindow : Window
     float driveCamYaw = float.NaN;
     public float AutoThrottle = float.NaN, AutoSteer;
 
-    /// <summary>A drive or race started while one runs: the old one's timer stops first, nothing of it carries over</summary>
+    /// <summary>
+    /// A drive or race started while one runs: the old one ends first, nothing of it carries over. "Drive here" in a race
+    /// used to leave the race running: its clock and places went on while your new car stood still
+    /// </summary>
     void LeaveRunning()
     {
         simTimer.Stop();
         keys.Clear();
+        Doc.StopSim();
+        raceMap.Race = null;
+        raceMap.IsVisible = false;
     }
 
     bool overView; // the question about a stock car was up when the drive began: it comes back after
 
-    // Is the view drawing while the cars move: checked every half second, asked again when it stopped
-    int watchFrames;
-    DateTime watchSince;
     string? frameError;
 
     void BeginSim()
@@ -1374,8 +1390,6 @@ public sealed partial class MainWindow : Window
         stockBanner.IsVisible = cubeBox.IsVisible = false; // the speed, the places and the map go where they are
         driveCamYaw = float.NaN;
         simLast = DateTime.UtcNow;
-        watchFrames = View.FramesDrawn;
-        watchSince = simLast;
         frameError = null;
         simTimer.Start();
         View.Focus();
@@ -1384,7 +1398,7 @@ public sealed partial class MainWindow : Window
 
     /// <summary>
     /// A new frame for the view. If making one fails the race goes on and says so, and tries again on the next tick,
-    /// rather than leaving the last picture standing while the clock runs
+    /// rather than leaving the last picture standing while the clock runs. A frame that isn't drawn or shown: see Viewport.Start.cs
     /// </summary>
     void DrawSim()
     {
@@ -1399,28 +1413,11 @@ public sealed partial class MainWindow : Window
             {
                 frameError = ex.Message;
                 Say("The 3D view couldn't draw this frame: " + ex.Message + ". It keeps trying; Esc leaves");
-                if (!AutoScenario.Running) try // a test run's made-up errors stay out of your crash.log
-                {
-                    var logFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "RvCarStudio", "crash.log");
-                    Directory.CreateDirectory(Path.GetDirectoryName(logFile)!);
-                    File.AppendAllText(logFile, DateTime.Now.ToString("u") + "  drawing a drive or race: " + ex + Environment.NewLine + Environment.NewLine);
-                }
-                catch (Exception) { }
+                ErrorLog.Write("drawing a drive or race: " + ex);
             }
-        }
-        // The view may stop being asked to draw (the window hidden and shown, the graphics driver starting over): ask again
-        var now = DateTime.UtcNow;
-        if (View.FramesDrawn != watchFrames) { watchFrames = View.FramesDrawn; watchSince = now; }
-        else if ((now - watchSince).TotalSeconds > 0.5)
-        {
-            View.Revive();
-            ViewRevived++;
-            watchSince = now;
         }
     }
 
-    /// <summary>How often the view had to be asked again (tests)</summary>
-    public int ViewRevived;
     public string? FrameError => frameError;
 
     void SimTick()

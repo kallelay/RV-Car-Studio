@@ -24,7 +24,9 @@ public static partial class AutoScenario
     static void Check(bool ok, string what) { if (ok) pass++; else { fail++; Log("FAIL " + what); } }
 
     /// <summary>An error the crash guard caught during a test: a failure, written down</summary>
-    public static void NoteCrash(Exception e) { fail++; Log("CRASH (caught) " + e); }
+    /// <summary>An error the test makes on purpose</summary>
+    static bool crashExpected;
+    public static void NoteCrash(Exception e) { if (crashExpected) { Log("(expected) " + e.Message); return; } fail++; Log("CRASH (caught) " + e); }
 
     static async Task Wait(int ms)
     {
@@ -879,6 +881,8 @@ public static partial class AutoScenario
         var d = w.Doc;
         w.PickCar("rc");
         await Wait(200);
+        // An earlier run's model: bringing one in never writes over a file that's there
+        if (Directory.Exists(d.Car!.Dir)) foreach (var old in Directory.GetFiles(d.Car.Dir, "devkit_body*")) File.Delete(old);
         int depth = d.UndoDepth;
         d.Select(new Selection(SelKind.Body));
         var bodyRel = d.D!.Models[d.D.BodyModel];

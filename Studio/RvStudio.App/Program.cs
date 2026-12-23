@@ -45,7 +45,8 @@ public sealed class StudioApp : Application
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime d)
         {
             string? path = null;
-            string? auto = null, look = null, release = null, releaseShots = null, tours = null, docs = null, speed = null, load = null, corners = null, review = null, keep = null;
+            string? auto = null, look = null, release = null, releaseShots = null, tours = null, docs = null, speed = null, load = null, corners = null, review = null, keep = null, stress = null;
+            int stressSeed = 0; double stressTime = 60;
             bool config = false;
             var a = Program.Args;
             for (int i = 0; i < a.Length; i++)
@@ -60,12 +61,13 @@ public sealed class StudioApp : Application
                 else if (a[i] == "--keep" && i + 1 < a.Length) keep = a[++i];
                 else if (a[i] == "--review" && i + 1 < a.Length) review = a[++i];
                 else if (a[i] == "--look" && i + 1 < a.Length) look = a[++i];
+                else if (a[i] == "--stress" && i + 3 < a.Length) { stress = a[++i]; stressSeed = int.Parse(a[++i]); stressTime = double.Parse(a[++i]); }
                 else if (a[i] == "--release" && i + 2 < a.Length) { release = a[++i]; releaseShots = a[++i]; }
                 else if (a[i] == "--docs" && i + 2 < a.Length) { docs = a[++i]; releaseShots = a[++i]; }
                 else if (a[i] == "--speed" && i + 1 < a.Length) { speed = a[++i]; AutoScenario.SpeedCars = a[(i + 1)..]; break; }
                 else if (a[i] == "--tours" && i + 2 < a.Length) { tours = a[++i]; releaseShots = a[++i]; }
             }
-            AutoScenario.Running = auto != null || look != null || release != null || tours != null || docs != null || speed != null || corners != null || review != null || keep != null;
+            AutoScenario.Running = auto != null || look != null || release != null || tours != null || docs != null || speed != null || corners != null || review != null || keep != null || stress != null;
             // A test run starts as it always looked, whatever you chose
             Look.Apply(AutoScenario.Running ? ThemeKind.Classic : Settings.Theme);
             var w = new MainWindow(config ? "" : path);
@@ -76,6 +78,7 @@ public sealed class StudioApp : Application
             if (corners != null) w.Opened += async (_, _) => await AutoScenario.RunCorners(w, corners);
             if (keep != null) w.Opened += async (_, _) => await AutoScenario.RunKeep(w, keep);
             if (review != null) w.Opened += async (_, _) => await AutoScenario.RunReview(w, review);
+            if (stress != null) w.Opened += async (_, _) => await AutoScenario.RunStress(w, stress, stressSeed, stressTime);
             if (look != null) w.Opened += async (_, _) => await AutoScenario.RunLook(w, look);
             if (release != null) w.Opened += async (_, _) => await AutoScenario.RunRelease(w, release, releaseShots!);
             if (docs != null) w.Opened += async (_, _) => await AutoScenario.RunDocs(w, docs, releaseShots!);
@@ -91,25 +94,21 @@ public sealed class StudioApp : Application
     /// </summary>
     static void InstallCrashGuard(MainWindow w)
     {
-        var logFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "RvCarStudio", "crash.log");
-        void Write(object e)
-        {
-            try { Directory.CreateDirectory(Path.GetDirectoryName(logFile)!); File.AppendAllText(logFile, DateTime.Now.ToString("u") + "  " + e + Environment.NewLine + Environment.NewLine); } catch { }
-        }
         bool showing = false;
         Avalonia.Threading.Dispatcher.UIThread.UnhandledException += async (_, e) =>
         {
             e.Handled = true;
-            Write(e.Exception);
+            ErrorLog.Write(e.Exception);
+            ErrorLog.WakeWindows(w); // an error while drawing stops every window, the message below too
             if (AutoScenario.Running) { AutoScenario.NoteCrash(e.Exception); return; }
             w.Say("Something went wrong: " + e.Exception.Message + " (written to crash.log). The app goes on");
             if (showing) return;
             showing = true;
-            try { await Dialogs.Ask(w, "Something went wrong:" + Environment.NewLine + e.Exception.Message + Environment.NewLine + Environment.NewLine + "It's written to " + logFile + ". The app goes on; save your work to be safe.", "OK"); }
+            try { await Dialogs.Ask(w, "Something went wrong:" + Environment.NewLine + e.Exception.Message + Environment.NewLine + Environment.NewLine + "It's written to " + ErrorLog.Path + ". The app goes on; save your work to be safe.", "OK"); }
             finally { showing = false; }
         };
-        TaskScheduler.UnobservedTaskException += (_, e) => { Write(e.Exception); e.SetObserved(); };
-        AppDomain.CurrentDomain.UnhandledException += (_, e) => Write(e.ExceptionObject);
+        TaskScheduler.UnobservedTaskException += (_, e) => { ErrorLog.Write(e.Exception); e.SetObserved(); };
+        AppDomain.CurrentDomain.UnhandledException += (_, e) => ErrorLog.Write(e.ExceptionObject);
     }
 }
 

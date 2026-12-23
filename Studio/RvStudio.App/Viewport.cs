@@ -114,6 +114,7 @@ public sealed partial class Viewport : OpenGlControlBase, Avalonia.Rendering.ICu
         doc = d;
         Focusable = true;
         ClipToBounds = true;
+        WatchPictures();
     }
 
     // --------------------------- Camera ---------------------------
@@ -1037,6 +1038,7 @@ public sealed partial class Viewport : OpenGlControlBase, Avalonia.Rendering.ICu
     {
         frame = Build(false);
         RequestNextFrameRendering();
+        Expect();
         Redrawn?.Invoke();
     }
 
@@ -1563,6 +1565,13 @@ void main() { fragColor = uOverride.a > 0.0 ? uOverride : vColor; }";
 
     protected override void OnOpenGlInit(GlInterface gi)
     {
+        try { StartCard(gi); }
+        catch (Exception ex) { gl = null; NoPicture(ex); throw; } // said, and tried again: see Viewport.Start.cs
+    }
+
+    void StartCard(GlInterface gi)
+    {
+        if (TestFailStarts > 0) { TestFailStarts--; throw new InvalidOperationException("test: no start"); }
         gl = GL.GetApi(gi.GetProcAddress);
         es = gi.ContextInfo.Version.Type == GlProfileType.OpenGLES;
         if (!es) gl.Enable((EnableCap)0x8642); // desktop OpenGL: points as big as the shader says (ES always does)
@@ -1585,12 +1594,7 @@ void main() { fragColor = uOverride.a > 0.0 ? uOverride : vColor; }";
         Redraw();
     }
 
-    protected override void OnOpenGlDeinit(GlInterface gi)
-    {
-        meshes.Clear();
-        textures.Clear();
-        gl = null;
-    }
+    protected override void OnOpenGlDeinit(GlInterface gi) => ForgetCard();
 
     uint Program(string vs, string fs, params string[] attribs)
     {
@@ -1959,6 +1963,7 @@ void main() { fragColor = uOverride.a > 0.0 ? uOverride : vColor; }";
     protected override unsafe void OnOpenGlRender(GlInterface gi, int fb)
     {
         if (gl == null) return;
+        if (TestFailDraws > 0) { TestFailDraws--; throw new InvalidOperationException("test: drawing failed"); }
         long drawStart = System.Diagnostics.Stopwatch.GetTimestamp();
         Frame? f = frame;
         if (f == null) { try { f = Build(false); } catch (Exception) { return; } }
@@ -1974,6 +1979,7 @@ void main() { fragColor = uOverride.a > 0.0 ? uOverride : vColor; }";
             gl.Disable(EnableCap.Blend);
             gl.FrontFace(FrontFaceDirection.Ccw);
             gl.UseProgram(0);
+            if (Environment.TickCount64 - lastDrop > 5000) { lastDrop = Environment.TickCount64; DropUnused(); }
         }
         catch (Exception ex)
         {
@@ -1982,7 +1988,6 @@ void main() { fragColor = uOverride.a > 0.0 ? uOverride : vColor; }";
         FramesDrawn++;
         DrawTicks += System.Diagnostics.Stopwatch.GetTimestamp() - drawStart;
         LastDrawnTarget = f.Target;
-        if (Environment.TickCount64 - lastDrop > 5000) { lastDrop = Environment.TickCount64; DropUnused(); }
         if (doc.Sim != null) RequestNextFrameRendering();
     }
 
@@ -2004,14 +2009,10 @@ void main() { fragColor = uOverride.a > 0.0 ? uOverride : vColor; }";
     long lastDrop;
     public int MeshesOnCard => meshes.Count;
 
-    /// <summary>Asks the view to draw again, in case it stopped being asked (the drive checks every half second)</summary>
-    public void Revive()
-    {
-        RequestNextFrameRendering();
-    }
-
     /// <summary>Tests: making a frame fails while this is set</summary>
     public bool TestFailBuild;
+    /// <summary>Tests: this many times drawing, or starting to draw, throws out of the framework's own code</summary>
+    public int TestFailDraws, TestFailStarts;
 
     unsafe void RunCapture()
     {

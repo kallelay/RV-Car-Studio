@@ -44,11 +44,11 @@ public static partial class AutoScenario
     static async Task Live(MainWindow w, string what, string shot = "", int ms = 1200)
     {
         var d = w.Doc;
-        int f0 = w.View.FramesDrawn, b0 = w.View.FramesBuilt, tv0 = d.TextureVersion, mv0 = d.ModelVersion, rv0 = w.ViewRevived;
+        int f0 = w.View.FramesDrawn, b0 = w.View.FramesBuilt, tv0 = d.TextureVersion, mv0 = d.ModelVersion, rv0 = w.View.AskedAgain + w.View.StartedOver;
         long t0 = w.View.DrawTicks;
         await Wait(ms);
         int frames = w.View.FramesDrawn - f0;
-        Log($"   {what}: draw {(w.View.DrawTicks - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency / Math.Max(1, frames):0.0} ms a frame, texture version +{d.TextureVersion - tv0}, model version +{d.ModelVersion - mv0}, revived {w.ViewRevived - rv0}, preview {(d.PaintPreview != null)}, uv editor {(w.TextureEditor != null)}");
+        Log($"   {what}: draw {(w.View.DrawTicks - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency / Math.Max(1, frames):0.0} ms a frame, texture version +{d.TextureVersion - tv0}, model version +{d.ModelVersion - mv0}, revived {w.View.AskedAgain + w.View.StartedOver - rv0}, preview {(d.PaintPreview != null)}, uv editor {(w.TextureEditor != null)}");
         int drawn = (w.View.FramesDrawn - f0) * 1200 / ms, built = (w.View.FramesBuilt - b0) * 1200 / ms;
         var s = d.Sim;
         Check(s == null || (float.IsFinite(s.Centre.X) && float.IsFinite(s.Centre.Y) && float.IsFinite(s.Centre.Z)), what + ": the car is somewhere: " + s?.Centre);

@@ -234,7 +234,9 @@ public sealed class ViewCube : Control
     static Color Mix(Color a, Color b, double t) => Color.FromArgb(
         (byte)(a.A + (b.A - a.A) * t), (byte)(a.R + (b.R - a.R) * t), (byte)(a.G + (b.G - a.G) * t), (byte)(a.B + (b.B - a.B) * t));
 
-    public override void Render(DrawingContext ctx)
+    public override void Render(DrawingContext ctx) => ErrorLog.KeepIn("the view cube", ctx, Draw);
+
+    void Draw(DrawingContext ctx)
     {
         if (View == null) return;
         var b = Basis();

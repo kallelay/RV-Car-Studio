@@ -16,7 +16,9 @@ public sealed class RaceMap : Control
     static IBrush Others => Look.MapOther;
     static readonly Pen Road = new(Look.MapRoad, 2.5);
 
-    public override void Render(DrawingContext g)
+    public override void Render(DrawingContext g) => ErrorLog.KeepIn("the race map", g, Draw);
+
+    void Draw(DrawingContext g)
     {
         if (Race is not { } race) return;
         g.DrawRectangle(Back, new Pen(Look.Line, 1), new Rect(Bounds.Size).Deflate(0.5), Look.BigRadius, Look.BigRadius);
