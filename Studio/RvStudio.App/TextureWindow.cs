@@ -334,7 +334,9 @@ public sealed class TextureWindow : Window
         }
     }
 
-    void BuildSide(Page p)
+    void BuildSide(Page p) => p.Settings(() => SideRows(p)); // its undo is its own
+
+    void SideRows(Page p)
     {
         p.Header("Faces (UV)");
         p.Choice("Lines", LineNames, () => LineColour, v => { LineColour = v; Settings.UvLines = v; canvas.InvalidateVisual(); },
@@ -376,7 +378,7 @@ public sealed class TextureWindow : Window
         p.Choice("New page size", new[] { "256", "512", "1024" }, () => newSize, v => newSize = v);
         p.Button("New blank page", () => NewPage(), "A white page of that size. The faces keep their places");
         p.Button("Bring in a picture...", async () => await Import(), "An image file as the texture, stretched to the page");
-        p.Button("Back to the texture as it was", () => { PushUndo(); Pic.Dispose(); Pic = original.Copy(); TexDirty = false; Changed(); });
+        p.Button("Back to the texture as it was", BackToOriginal);
         p.Header("Undo");
         p.Button("Undo (Ctrl+Z)", Undo);
         p.Button("Redo (Ctrl+Y)", Redo);
@@ -604,6 +606,16 @@ public sealed class TextureWindow : Window
         TexDirty = true;
         canvas.PictureChanged();
         previewDue = true;
+    }
+
+    /// <summary>The texture as it was opened or last saved</summary>
+    public void BackToOriginal()
+    {
+        PushUndo();
+        Pic.Dispose();
+        Pic = original.Copy();
+        Changed();
+        TexDirty = false;
     }
 
     public void Undo()

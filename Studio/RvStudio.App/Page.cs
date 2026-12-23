@@ -35,9 +35,22 @@ public sealed class Page : ScrollViewer
     {
         if (doc.Car == null) return;
         loading = true;
-        foreach (var l in loaders) l();
-        loading = false;
+        try { foreach (var l in loaders) l(); }
+        finally { loading = false; }
     }
+
+    bool settings;
+
+    /// <summary>The rows made in here say how a tool works or what's shown: nothing of the car, so nothing to undo or to save</summary>
+    public void Settings(Action rows)
+    {
+        settings = true;
+        try { rows(); }
+        finally { settings = false; }
+    }
+
+    // What a row does with a new value: decided as the row is made
+    Action<string, Action> Changer() => settings ? (_, set) => { set(); doc.Touch(); } : doc.Edit;
 
     // The look's own brushes: they change colour in place when the theme does
     public static IBrush Faint => Look.Faint;
@@ -187,13 +200,14 @@ public sealed class Page : ScrollViewer
     /// <summary>A path with a button beside it</summary>
     public Control TextWithButton(string label, Func<string> get, Action<string> set, string button, Action click, string? tip = null)
     {
+        var change = Changer();
         var g = new Grid { ColumnDefinitions = new ColumnDefinitions("*,3,Auto") };
         var b = new TextBox { MinHeight = 26, Height = 26, Padding = new Thickness(5, 2), FontSize = 12 };
         loaders.Add(() => { if (!b.IsFocused) b.Text = get(); });
         b.TextChanged += (_, _) =>
         {
             if (loading || b.Text == get()) return;
-            doc.Edit(label, () => set(b.Text ?? ""));
+            change(label, () => set(b.Text ?? ""));
         };
         var pick = new Button { Content = button, FontSize = 12, Padding = new Thickness(7, 3), VerticalAlignment = VerticalAlignment.Stretch };
         Sym.Add(pick);
@@ -231,12 +245,13 @@ public sealed class Page : ScrollViewer
 
     public void Num(string label, Func<double> get, Action<double> set, string? tip = null, double min = double.MinValue, double max = double.MaxValue, bool whole = false)
     {
+        var change = Changer();
         var b = new NumberBox(min, max, whole);
         loaders.Add(() => b.Show(get()));
         b.Edited += v =>
         {
             if (loading || Math.Abs(v - get()) < 1e-9) return;
-            doc.Edit(label, () => set(v));
+            change(label, () => set(v));
         };
         b.Done += () => b.Show(get(), true);
         Row(label, b, tip);
@@ -247,6 +262,7 @@ public sealed class Page : ScrollViewer
 
     public void Vec(string label, Func<Vector3> get, Action<Vector3> set, string? tip = null)
     {
+        var change = Changer();
         var g = new Grid { ColumnDefinitions = new ColumnDefinitions("*,2,*,2,*") };
         var boxes = new[] { new NumberBox(), new NumberBox(), new NumberBox() };
         for (int i = 0; i < 3; i++)
@@ -260,7 +276,7 @@ public sealed class Page : ScrollViewer
                 var cur = get();
                 var nv = k == 0 ? cur with { X = (float)v } : k == 1 ? cur with { Y = (float)v } : cur with { Z = (float)v };
                 if (nv == cur) return;
-                doc.Edit(label, () => set(nv));
+                change(label, () => set(nv));
             };
             boxes[i].Done += () => LoadVec(true);
         }
@@ -277,25 +293,27 @@ public sealed class Page : ScrollViewer
 
     public void Check(string label, Func<bool> get, Action<bool> set, string? tip = null)
     {
+        var change = Changer();
         var c = new CheckBox { Content = label, FontSize = 12, MinHeight = 24 };
         if (tip != null) ToolTip.SetTip(c, tip);
         loaders.Add(() => c.IsChecked = get());
         c.IsCheckedChanged += (_, _) =>
         {
             if (loading || c.IsChecked == get()) return;
-            doc.Edit(label, () => set(c.IsChecked == true));
+            change(label, () => set(c.IsChecked == true));
         };
         stack.Children.Add(c);
     }
 
     public TextBox Text(string label, Func<string> get, Action<string> set, string? tip = null)
     {
+        var change = Changer();
         var b = new TextBox { MinHeight = 26, Height = 26, Padding = new Thickness(5, 2), FontSize = 12 };
         loaders.Add(() => { if (!b.IsFocused) b.Text = get(); });
         b.TextChanged += (_, _) =>
         {
             if (loading || b.Text == get()) return;
-            doc.Edit(label, () => set(b.Text ?? ""));
+            change(label, () => set(b.Text ?? ""));
         };
         Row(label, b, tip);
         return b;
@@ -303,12 +321,13 @@ public sealed class Page : ScrollViewer
 
     public ComboBox Choice(string label, string[] items, Func<int> get, Action<int> set, string? tip = null)
     {
+        var change = Changer();
         var c = new ComboBox { ItemsSource = items, FontSize = 12, MinHeight = 26, HorizontalAlignment = HorizontalAlignment.Stretch };
         loaders.Add(() => c.SelectedIndex = Math.Clamp(get(), -1, items.Length - 1));
         c.SelectionChanged += (_, _) =>
         {
             if (loading || c.SelectedIndex < 0 || c.SelectedIndex == get()) return;
-            doc.Edit(label, () => set(c.SelectedIndex));
+            change(label, () => set(c.SelectedIndex));
         };
         Row(label, c, tip);
         return c;
@@ -372,12 +391,13 @@ public sealed class Page : ScrollViewer
     /// <summary>A colour on the car, with undo</summary>
     public ColourButton ColourOf(string label, Func<Color> get, Action<Color> set, string? tip = null)
     {
+        var change = Changer();
         var b = new ColourButton(Colors.Black);
         loaders.Add(() => b.SetValue(get()));
         b.Changed += c =>
         {
             if (loading || c == get()) return;
-            doc.Edit(label, () => set(c));
+            change(label, () => set(c));
         };
         Row(label, b, tip);
         return b;

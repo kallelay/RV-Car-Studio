@@ -10,7 +10,12 @@ RV Car Studio 3 is a new car editor for Re-Volt / RVGL, written again from the s
 ## New in 3.0.6
 
 - **Fixed: changes could be lost.** After changing a value, opening the Files tab took away the "not saved" mark, and closing then dropped the change without asking. The same went for text typed in parameters.txt. The mark now goes only after a save that worked. If you have an older version, please update.
-- A save that fails says so and keeps your changes. Models, hulls, textures and zips are written whole before they replace the old file. Revert asks first.
+- **Undo and saving:** a change undone after a save is saved as you see it, for models and hulls too. Undo takes Auto shade back in one step, and "Back to the shading it had" leaves the other changes alone. Typing in parameters.txt no longer drops unsaved work on the models, and undo takes the typed text back. Ctrl+Z in a text box shows the old value there too.
+- **Renaming a car** keeps everything: the car is saved, moved and opened again from its new folder. It says when other cars use its files. Only changing big and small letters works too.
+- **parameters.txt:** values taken off (carbox, sounds, own cameras, AI) stay off after a save. Names with quotes, braces or letters the game can't read no longer break the file. Numbers like 1,5 are read as the game reads them.
+- **Packs:** when the packlist leaves the game's root folder out, new and installed cars go into packs\local, where the game finds them, and Car Studio says when "local" is missing from the list.
+- One car that can't be read no longer empties the whole car list. A copy of a car takes the typed text along. A zip no longer packs the older zip in the car's folder. Tool settings (what to generate, laps, hull follows the body) are no longer undo steps.
+- A save that fails says so and keeps your changes. Models, hulls, textures and zips are written whole before they replace the old file. A file another program holds for a moment (Dropbox, a virus scanner) is tried again for a second. Revert asks first.
 - UV editor: 1, 2 and 3 pick points, edges or faces. Points and edges move, size, turn, snap and flip on their own; Weld joins points, Split parts them. F shows what's picked, W hides the lines.
 - Race here: a new course, the School playground, long and blank, over hills and changing ground. It takes the place of the built-in roads.
 - Pictures in the car list show the outside of the car, racing stripes run along the car's middle, and wheels keep an even shade as they turn.

@@ -51,11 +51,11 @@ public sealed partial class MainWindow
         for (int i = 0; i < 19; i++)
         {
             int k = i;
-            var row = p.TextWithButton("Model " + k, () => D().Models[k], v => { D().Models[k] = v; Doc.ReloadModels(); }, "Pick", async () =>
+            var row = p.TextWithButton("Model " + k, () => D().Models[k], v => { D().Models[k] = v; Doc.RefreshModels(); }, "Pick", async () =>
             {
                 var rel = await AskModel("Model " + k + RoleOf(k));
                 if (rel == null) return;
-                Doc.Edit("Model " + k, () => { D().Models[k] = rel == "" ? "NONE" : rel; Doc.ReloadModels(); });
+                Doc.Edit("Model " + k, () => { D().Models[k] = rel == "" ? "NONE" : rel; Doc.RefreshModels(); });
                 Doc.EndGesture();
                 filesPage.Refresh();
             });

@@ -89,6 +89,9 @@ public static class CarChecker
         var r = new CheckReport();
         var d = c.Data;
         if (d.Name.Trim() == "") r.Errors.Add("The car has no name");
+        // The file holds western letters only: a path with others would point at nothing once it's saved
+        foreach (var p in d.Models.Concat(new[] { d.TPage, d.Coll, d.TCarBox, d.TShadow, d.SfxEngine, d.SfxHonk, d.SfxServo }).Where(p => p.Any(ch => ch > 0xFF)).Distinct())
+            r.Errors.Add("The game can't read the letters of this path: " + p + ". Rename the file with plain letters");
 
         Prm? Slot(int n, string what)
         {

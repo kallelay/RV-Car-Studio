@@ -70,6 +70,7 @@ public static partial class AutoScenario
                 await Wait(400);
                 Check(Math.Abs(d.D!.TopSpeed - speed) < 1e-6, "adeon as it's saved");
             }
+            await LostChecks(w);
         }
         catch (Exception ex) { Check(false, "crashed: " + ex); }
         finally

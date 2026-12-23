@@ -20,8 +20,7 @@ public sealed partial class MainWindow
         {
             if (shadeBusy || shadeFinal.IsEnabled) return "Auto shade is still working: paint again in a moment";
             // Painting goes on from the new shading. The one before it stays reachable: undo past the painting
-            if (shadeOld != null) Doc.KeepForUndo("Auto shade", shadeOld.Select(x => (x.Key, x.Value.Colors, x.Value.Lods)).ToList());
-            shadeOld = null;
+            Doc.EndShading();
             return null;
         };
         View.BrushNeedsPermission += async (rel, why) => await AskSharedFiles(new() { (rel, why) });

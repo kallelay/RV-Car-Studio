@@ -114,6 +114,7 @@ public sealed partial class MainWindow
         for (int k = 2; !own.Contains(rel) && car.Game.Find(rel) != null; k++) rel = $"cars\\{car.Folder}\\{name}_{k}.prm";
         name = Names.Stem(rel);
         if (!WriteModel(rel, m)) return false;
+        Doc.ReloadModel(rel); // the file is new, also when the part had it before
         Doc.SetPartModel(s, rel);
         Doc.Select(s);
         Link(objPath, rel);

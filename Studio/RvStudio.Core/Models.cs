@@ -41,6 +41,37 @@ public sealed class Prm
     public byte[]? OtherLods;
     public Vector3 Min, Max;
 
+    /// <summary>The same model again, to work on while this one is in use</summary>
+    public Prm Copy()
+    {
+        var m = new Prm { FilePath = FilePath, Verts = (PrmVertex[])Verts.Clone(), OtherLods = OtherLods, Min = Min, Max = Max, Faces = new PrmFace[Faces.Length] };
+        for (int i = 0; i < Faces.Length; i++)
+        {
+            var f = Faces[i];
+            var c = m.Faces[i] = new PrmFace { Flags = f.Flags, TPage = f.TPage, V0 = f.V0, V1 = f.V1, V2 = f.V2, V3 = f.V3 };
+            f.Colors.CopyTo(c.Colors, 0);
+            f.U.CopyTo(c.U, 0);
+            f.V.CopyTo(c.V, 0);
+        }
+        return m;
+    }
+
+    /// <summary>The corner colours of the same model as it was, polygon by polygon. Its shape stays as it is now</summary>
+    public void TakeColours(Prm from)
+    {
+        static void Take(Prm to, Prm from)
+        {
+            if (to.Faces.Length != from.Faces.Length) return;
+            for (int i = 0; i < to.Faces.Length; i++) from.Faces[i].Colors.CopyTo(to.Faces[i].Colors, 0);
+        }
+        Take(this, from);
+        if (OtherLods == null || from.OtherLods == null || ReferenceEquals(OtherLods, from.OtherLods)) return;
+        var lods = new List<Prm>();
+        new Prm { OtherLods = from.OtherLods }.ForOtherLods(lods.Add);
+        int k = 0;
+        ForOtherLods(l => { if (k < lods.Count) Take(l, lods[k]); k++; });
+    }
+
     /// <summary>Which vertices the polygons use. Rewriting normals can change them</summary>
     public short[] FaceIndices()
     {

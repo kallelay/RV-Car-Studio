@@ -44,6 +44,9 @@ public sealed partial class MainWindow
             if (rawText.Text == rawLast) return;
             rawTimer.Stop(); rawTimer.Start();
         };
+        // Leaving the text: what was typed counts at once, before anything else is changed
+        rawText.LostFocus += (_, _) => ApplyRaw();
+        rawText.GotFocus += (_, _) => RawCatchUp();
         filesPage = FilesPage(rawHost);
         AddTab("Files", filesPage, "The car's files, its carbox, readme and zip, and parameters.txt as text");
 
@@ -141,7 +144,7 @@ public sealed partial class MainWindow
                 p.Note("Click a part of the car in the 3D view, or one of the crosses: centre of mass, weapons, aerial, cameras, suspension mounts.");
                 break;
             case SelKind.Body:
-                p.Check("Hull follows the body", () => Doc.HullFollowsBody, v => Doc.HullFollowsBody = v, "Moving, turning or sizing the body does the same to the collision hull");
+                p.Settings(() => p.Check("Hull follows the body", () => Doc.HullFollowsBody, v => Doc.HullFollowsBody = v, "Moving, turning or sizing the body does the same to the collision hull"));
                 p.Int("Model slot", () => D().BodyModel, v => D().BodyModel = v, "Which line of the MODEL list", -1, 18);
                 ModelFile(p, () => D().BodyModel);
                 p.Vec("Position", () => D().BodyOffset, v => D().BodyOffset = v, "Offset of the model. X right, Y down, Z forward");
@@ -498,7 +501,7 @@ public sealed partial class MainWindow
         wheelBox.SelectionChanged += (_, _) => { ShadeWheels = Math.Max(0, wheelBox.SelectedIndex); live(); };
         ShadeWheelBox = wheelBox;
         p.Labeled("Wheels", wheelBox, "Wheels (and a spinning spinner) turn in the game, so light baked as they stand turns with them and wobbles. Left as they are by default; Even all round gives them the same light at every angle");
-        p.Check("See the shading without the texture", () => View.Shade == ShadeMode.VertexColours, v => SetShadeView(v ? ShadeMode.VertexColours : ShadeMode.Textured), "Also on the toolbar: Texture, Shading, Clay");
+        p.Settings(() => p.Check("See the shading without the texture", () => View.Shade == ShadeMode.VertexColours, v => SetShadeView(v ? ShadeMode.VertexColours : ShadeMode.Textured), "Also on the toolbar: Texture, Shading, Clay"));
         p.Button("Shade the car", async () => await ShadeAsked((float)(0.45 * bright.Value), (float)(0.55 * bright.Value), (float)depth.Value), "Same as moving a slider. It shows at once, Save keeps it. The first version of each model stays as .bak", true);
         p.Button("Back to the shading it had", ShadeUndo);
 
@@ -973,9 +976,12 @@ public sealed partial class MainWindow
         levelBox.SelectionChanged += (_, _) => SelectedLevel = levelBox.SelectedIndex >= 0 && levelBox.SelectedIndex < levelFolders.Count ? levelFolders[levelBox.SelectedIndex] : null;
         p.Add(new TextBlock { Text = "Track", FontSize = 12 });
         p.Add(levelBox);
+        p.Settings(() =>
+        {
         p.Check("Go straight into the race", () => RaceByItself, v => RaceByItself = v, "Goes through RVGL's menus with key presses, only while its window is in front. Unlocks all cars on the test profile with the CARNIVAL code");
         p.Int("Cars in the race", () => RaceCars, v => RaceCars = v, "1 is you alone", 1, 16);
         p.Int("Laps", () => RaceLaps, v => RaceLaps = v, null, 1, 20);
+        });
         p.Button("▶  Test run (F5)", () => TestRunGame(false), null, true);
         p.Button("Test run, dev mode", () => TestRunGame(true), "Ctrl+R in the game reloads the car after you save here. Start Race has Calc Car Stats");
 

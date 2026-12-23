@@ -65,7 +65,7 @@ void FileCheckTests()
             foreach (var f in Directory.GetFiles(cd, "*.hul", SearchOption.AllDirectories).Where(x => new FileInfo(x).Length > 0).Take(40)) { hulls++; Check(FileChecks.Hull(f) == null, "a stock hull passes: " + f + " " + FileChecks.Hull(f)); }
     }
     Console.WriteLine($"file checks: {wavs} sounds, {hulls} hulls");
-    var tmp = Path.Combine(Path.GetTempPath(), "rvcs_checks");
+    var tmp = Path.Combine(Path.GetTempPath(), "rvcs_checks_" + Environment.ProcessId);
     Directory.CreateDirectory(tmp);
     var fakeWav = Path.Combine(tmp, "song.wav");
     File.WriteAllBytes(fakeWav, new byte[] { 0x49, 0x44, 0x33, 3, 0, 0, 0, 0, 0, 0 }.Concat(new byte[200]).ToArray()); // an MP3 renamed
@@ -143,7 +143,7 @@ void Parser()
     var s = new ParamFile(t);
     Check(s.Text == t, "text kept");
     Check(s.Main.Str("Name") == "Air AI (BODY)", "name");
-    Check(s.Main.Num("Acc") == 1.52, "double dot");
+    Check(s.Main.Num("Acc") == 1.5, "double dot, read as the game does");
     Check(!s.Main.Bool("CPUSelectable", true), ";) line");
     var b = s.Section("BODY")!;
     Check(b.Int("ModelNum") == 3, "comment ignored");
@@ -517,7 +517,7 @@ void WritePass()
         try { a.Save(); } catch (Exception) { failed = true; }
         Directory.Delete(block);
         Check(failed && a.Modified, "a save that failed isn't a save");
-        var model = Path.Combine(Path.GetTempPath(), "rvcs_whole.prm");
+        var model = Path.Combine(Path.GetTempPath(), "rvcs_whole_" + Environment.ProcessId + ".prm");
         File.WriteAllText(model, "the old one");
         try { Files.Write(model, w => { w.Write(1); throw new IOException("disk full"); }); } catch (IOException) { }
         Check(File.ReadAllText(model) == "the old one" && !File.Exists(model + ".tmp"), "a write that fails halfway leaves the old file");
@@ -715,7 +715,7 @@ void SpreadGame()
 
         var nl = new GameFolder(GameFolder.Resolve(P("nolist\\packs\\game_files")));
         var nc = nl.Check();
-        Check(nl.Root == P("nolist") && nl.Layers.Count == 3 && nc.Usable && nc.Warnings.Count == 0, "packs without a packlist: " + string.Join(" | ", nl.Layers));
+        Check(nl.Root == P("nolist") && nl.Layers.Count == 4 && nl.Layers[^1] == nl.WritableLayer && nc.Usable && nc.Warnings.Count == 0, "packs without a packlist: " + string.Join(" | ", nl.Layers));
 
         // only the mod folder, as if packs\local were the game: usable but warned about
         var lc = new GameFolder(P("mm\\packs\\local")).Check();
@@ -1530,6 +1530,7 @@ void Fit()
 Parser();
 Packs();
 SpreadGame();
+Lost.Run(Check);
 ReadmeTests();
 FileCheckTests();
 TexToolTests();
@@ -1574,7 +1575,8 @@ switch (mode)
 {
     case "read": ReadPass(); Installer(); UvAndPaint(); CornersByHand(); ReviewFixes(); DevKit(); break;
     case "review": ReviewFixes(); break;
-    case "write": WritePass(); break;
+    case "write": WritePass(); Lost.Shuffle(game, Check); break;
+    case "lost": Lost.Shuffle(game, Check); break;
     case "fit": Fit(); break;
     case "hull": HullPass(); break;
     case "thumbs":

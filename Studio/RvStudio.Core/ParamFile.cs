@@ -75,15 +75,21 @@ public sealed class ParamFile
             var t = code.Trim();
             if (t.Length == 0) continue;
 
-            int brace = t.IndexOf('{');
+            int brace = BraceOf(t);
             if (brace >= 0 && t[0] != '"')
             {
                 var hdr = Regex.Replace(t[..brace].Trim(), "\\s+", " ");
                 if (hdr == "" && depth == 0) { depth = 1; continue; }
                 // header on the line before the brace
-                if (hdr == "" && last is { Value: "" }) { hdr = last.Key; cur.Items.Remove(last); }
+                int head = i;
+                if (hdr == "" && last != null && (last.Value == "" || (Numbered.IsMatch(last.Key) && last.Value.Length == 1 && char.IsDigit(last.Value[0]))))
+                {
+                    hdr = (last.Key + " " + last.Value).Trim();
+                    head = last.Line;
+                    cur.Items.Remove(last);
+                }
                 if (depth == 0) depth = 1;
-                cur = new ParamSection(hdr) { OpenLine = i };
+                cur = new ParamSection(hdr) { HeadLine = head, OpenLine = i };
                 sections[hdr] = cur;
                 depth = 2;
                 last = null;
@@ -102,9 +108,9 @@ public sealed class ParamFile
 
             var item = new ParamLine { Line = i, Ext = ext };
             var mm = cur == Main ? ModelLine.Match(t) : Match.Empty;
-            if (mm.Success)
+            if (mm.Success && int.TryParse(mm.Groups[1].Value, out int slot))
             {
-                item.Key = "MODEL " + int.Parse(mm.Groups[1].Value);
+                item.Key = "MODEL " + slot;
                 SetRange(item, codeStart, code, mm.Groups[2].Value);
             }
             else if (IsNumberStart(t) && last != null)
@@ -128,6 +134,20 @@ public sealed class ParamFile
             cur.Items.Add(item);
             last = item;
         }
+    }
+
+    static readonly Regex Numbered = new("^(WHEEL|SPRING|PIN|AXLE)$", RegexOptions.IgnoreCase);
+
+    // The brace that opens a section. One in quotes is part of a name or a path: "My {fast} car"
+    static int BraceOf(string t)
+    {
+        bool q = false;
+        for (int i = 0; i < t.Length; i++)
+        {
+            if (t[i] == '"') q = !q;
+            else if (t[i] == '{' && !q) return i;
+        }
+        return -1;
     }
 
     static string BaseKey(string k) { int p = k.IndexOf('#'); return p < 0 ? k : k[..p]; }
@@ -172,6 +192,26 @@ public sealed class ParamFile
         }
         else foreach (var e in before) was[e.Block + "|" + e.Key] = e.Value;
 
+        var want = new Dictionary<string, string>();
+        foreach (var e in now) want[e.Block + "|" + e.Key] = e.Value;
+        if (!fresh)
+        {
+            // A whole section taken off (own cameras switched off): out of the file too, or it would be back next time
+            var blocks = now.Select(e => e.Block).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            foreach (var gone in before.Select(e => e.Block).Distinct().Where(b => b != "" && !blocks.Contains(b)).ToList())
+                while (Section(gone) is { CloseLine: >= 0 } sec && Alone(sec)) { RemoveLines(sec.HeadLine, sec.CloseLine); Parse(); }
+            // Nine numbers of inertia on one line: a line for each row once one of them changes
+            if (Section("BODY")?.Find("Inertia") is { } one && Count(one.Value) > 3 &&
+                new[] { "Inertia", "Inertia#1", "Inertia#2" }.Any(k => want.GetValueOrDefault("BODY|" + k) != was.GetValueOrDefault("BODY|" + k)))
+            {
+                Put(one, want["BODY|Inertia"]);
+                Parse();
+                was["BODY|Inertia"] = want["BODY|Inertia"];
+                was.Remove("BODY|Inertia#1");
+                was.Remove("BODY|Inertia#2");
+            }
+        }
+
         foreach (var e in now)
         {
             if (was.TryGetValue(e.Block + "|" + e.Key, out var old) && old == e.Value) continue;
@@ -179,19 +219,62 @@ public sealed class ParamFile
 
             var it = Section(e.Block)?.Find(e.Key);
             if (it == null && e.Key == "Weapon") it = Section(e.Block)?.Find("WeaponOffset1");
-            if (it != null)
+            // An optional value taken off: its line goes. A key with nothing after it would take the next word of the file as its value
+            if (e.Value == "")
             {
-                var l = lines[it.Line];
-                var v = e.Value;
-                if (it.ValueEnd == it.ValueStart && it.ValueEnd > 0 && l[it.ValueEnd - 1] is not (' ' or '\t')) v = "\t" + v;
-                lines[it.Line] = l[..it.ValueStart] + v + l[it.ValueEnd..];
+                for (; it != null && !HasBrace(lines[it.Line]); it = Section(e.Block)?.Find(e.Key)) { RemoveLines(it.Line, it.Line); Parse(); }
+                continue;
             }
-            else Insert(e);
+            if (it != null) Put(it, e.Value);
+            else Insert(e, want);
             Parse();
         }
+
+        // The same lines left without a value by 3.0.5 and before
+        if (!fresh)
+            for (int i = Main.Items.Count - 1; i >= 0; i--)
+                if (Main.Items[i] is { Ext: true, Value: "" } empty && want.TryGetValue("|" + empty.Key, out var none) && none == "" && !HasBrace(lines[empty.Line])) { RemoveLines(empty.Line, empty.Line); Parse(); }
     }
 
-    void Insert(ParamEntry e)
+    // A brace that counts: outside quotes, and before a comment
+    static bool HasBrace(string line)
+    {
+        bool q = false;
+        var t = line.TrimStart();
+        if (t.StartsWith(";)")) t = t[2..];
+        foreach (var c in t)
+        {
+            if (c == '"') q = !q;
+            else if (!q && c == ';') return false;
+            else if (!q && c is '{' or '}') return true;
+        }
+        return false;
+    }
+
+    // Its closing brace has a line of its own: the section can be taken out whole
+    bool Alone(ParamSection sec)
+    {
+        var t = lines[sec.CloseLine].TrimStart();
+        if (t.StartsWith(";)")) t = t[2..].TrimStart();
+        return t.StartsWith('}') && !HasBrace(t[1..]);
+    }
+
+    static int Count(string value) => Regex.Split(value.Trim(), "[\\s,]+").Length;
+
+    void Put(ParamLine it, string v)
+    {
+        var l = lines[it.Line];
+        if (it.ValueEnd == it.ValueStart && it.ValueEnd > 0 && l[it.ValueEnd - 1] is not (' ' or '\t')) v = "\t" + v;
+        lines[it.Line] = l[..it.ValueStart] + v + l[it.ValueEnd..];
+    }
+
+    void RemoveLines(int from, int to)
+    {
+        lines.RemoveRange(from, to - from + 1);
+        eols.RemoveRange(from, to - from + 1);
+    }
+
+    void Insert(ParamEntry e, Dictionary<string, string> want)
     {
         var sec = Section(e.Block);
         int at;
@@ -203,7 +286,21 @@ public sealed class ParamFile
             Parse();
             sec = Section(e.Block)!;
         }
-        if (sec.Items.Count > 0) at = sec.Items[^1].Line + 1;
+        int hash = e.Key.IndexOf('#');
+        if (hash > 0)
+        {
+            // A row of a value over several lines goes under the row before it, which has to be there first
+            int row = int.Parse(e.Key[(hash + 1)..]);
+            var above = row == 1 ? e.Key[..hash] : e.Key[..hash] + "#" + (row - 1);
+            if (sec.Find(above) == null)
+            {
+                Insert(new ParamEntry(e.Block, above, want.GetValueOrDefault(e.Block + "|" + above) ?? "0 0 0"), want);
+                Parse();
+                sec = Section(e.Block)!;
+            }
+            at = sec.Find(above)!.Line + 1;
+        }
+        else if (sec.Items.Count > 0) at = sec.Items[^1].Line + 1;
         else if (sec.CloseLine >= 0) at = sec.CloseLine;
         else at = mainClose >= 0 ? mainClose : lines.Count;
 
@@ -228,7 +325,8 @@ public sealed class ParamSection
 {
     public readonly string Header;
     public readonly List<ParamLine> Items = new();
-    public int OpenLine = -1, CloseLine = -1;
+    /// <summary>The line with its name (HeadLine), with its opening brace (the same one, or below it) and its closing one</summary>
+    public int HeadLine = -1, OpenLine = -1, CloseLine = -1;
     public ParamSection(string h) => Header = h;
     public static readonly ParamSection Empty = new("");
 
@@ -284,18 +382,26 @@ public sealed class ParamSection
         return r;
     }
 
-    // Car makers write 1.2.3456, 1.0f and worse
+    // Car makers write 1.2.3456, 1,5, 1.0f and worse. As the game reads it: up to the first letter that can't be part of a number
     public static double ToNumber(string s, double def)
     {
-        var sb = new StringBuilder();
-        bool dot = false;
-        foreach (var c in s.Trim())
+        s = s.Trim();
+        int i = 0, digits = 0;
+        void Digits() { while (i < s.Length && char.IsAsciiDigit(s[i])) { i++; digits++; } }
+        if (i < s.Length && s[i] is '-' or '+') i++;
+        Digits();
+        if (i < s.Length && s[i] == '.') { i++; Digits(); }
+        if (digits == 0) return def;
+        int end = i;
+        if (i < s.Length && s[i] is 'e' or 'E')
         {
-            if (char.IsDigit(c) || c is '-' or '+' or 'e' or 'E') sb.Append(c);
-            else if (c == '.' && !dot) { sb.Append(c); dot = true; }
-            else if (c is ' ' or '\t' && sb.Length > 0) break;
+            i++;
+            if (i < s.Length && s[i] is '-' or '+') i++;
+            digits = 0;
+            Digits();
+            if (digits > 0) end = i;
         }
-        return double.TryParse(sb.ToString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var d) ? d : def;
+        return double.TryParse(s[..end], NumberStyles.Float, CultureInfo.InvariantCulture, out var d) && double.IsFinite(d) ? d : def;
     }
 }
 

@@ -61,6 +61,7 @@ public sealed partial class MainWindow : Window
     readonly RaceMap raceMap = new() { Width = 170, Height = 170, IsVisible = false, IsHitTestVisible = false, Margin = new Thickness(12), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top };
     readonly DispatcherTimer checkTimer = new() { Interval = TimeSpan.FromMilliseconds(600) };
     readonly DispatcherTimer rawTimer = new() { Interval = TimeSpan.FromMilliseconds(900) };
+    readonly DispatcherTimer rawFresh = new() { Interval = TimeSpan.FromMilliseconds(120) };
     readonly HashSet<Key> keys = new();
     DateTime simLast;
     bool loadingList;
@@ -104,6 +105,7 @@ public sealed partial class MainWindow : Window
         checkTimer.Tick += (_, _) => { checkTimer.Stop(); RunChecks(); };
         shadeFinal.Tick += (_, _) => ShadeFinish();
         rawTimer.Tick += (_, _) => { rawTimer.Stop(); ApplyRaw(); };
+        rawFresh.Tick += (_, _) => RawCatchUp();
 
         AddHandler(KeyDownEvent, OnKey, RoutingStrategies.Tunnel);
         AddHandler(KeyUpEvent, (_, e) => keys.Remove(e.Key), RoutingStrategies.Tunnel);
@@ -355,9 +357,10 @@ public sealed partial class MainWindow : Window
     public async Task<bool> CopyCar()
     {
         if (Doc.Car is not { } c) return false;
-        var folder = await Dialogs.Input(this, "Your copy of " + Doc.D!.Name + ". Its folder inside cars:", c.Folder + "_my");
+        ApplyRaw(); // typed in parameters.txt a moment ago
+        var folder = (await Dialogs.Input(this, "Your copy of " + Doc.D!.Name + ". Its folder inside cars:", c.Folder + "_my"))?.Trim();
         if (string.IsNullOrWhiteSpace(folder)) return false;
-        var name = await Dialogs.Input(this, "Its name:", Doc.D.Name + " Mod");
+        var name = (await Dialogs.Input(this, "Its name:", Doc.D.Name + " Mod"))?.Trim();
         if (string.IsNullOrWhiteSpace(name)) return false;
         try
         {
@@ -1062,7 +1065,7 @@ public sealed partial class MainWindow : Window
     {
         if (hudBox.IsVisible) EndDriveView();
         stockBanner.IsVisible = false;
-        shadeOld = null;
+        shadeFinal.Stop();
         ResetPaint();
         View.FrameCar();
         titleText.Text = Doc.D!.Name == "" ? Doc.Car!.Folder : Doc.D.Name;
@@ -1097,7 +1100,10 @@ public sealed partial class MainWindow : Window
         View.Redraw();
         checkTimer.Stop();
         checkTimer.Start();
-        if (Doc.Sim == null && !rawText.IsFocused) rawDirty = true;
+        if (Doc.Sim != null || applyingRaw) return;
+        // The file's text follows, a moment later: a drag changes the car many times a second
+        rawDirty = true;
+        if (rawText.IsEffectivelyVisible) { rawFresh.Stop(); rawFresh.Start(); }
     }
 
     void OnSelectionChanged()
@@ -1187,8 +1193,19 @@ public sealed partial class MainWindow : Window
         bool ctrl = e.KeyModifiers.HasFlag(KeyModifiers.Control);
         if (ctrl && e.Key == Key.S) { _ = SaveAsked(); e.Handled = true; return; }
         if (typing && !ctrl) { if (e.Key == Key.Escape) View.Focus(); return; }
-        if (ctrl && e.Key == Key.Z) { Doc.Undo(); e.Handled = true; return; }
-        if (ctrl && e.Key == Key.Y) { Doc.Redo(); e.Handled = true; return; }
+        if (ctrl && e.Key is Key.Z or Key.Y)
+        {
+            bool back = e.Key == Key.Z && !e.KeyModifiers.HasFlag(KeyModifiers.Shift);
+            var box = FocusManager?.GetFocusedElement() as TextBox;
+            // Text being written has its own undo. The other boxes hold values of the car
+            if (box != null && (box == rawText || box == search) && (back ? box.CanUndo : box.CanRedo)) return;
+            // Out of a value's box and back in, or it would go on showing what was typed
+            if (box != null) View.Focus();
+            if (back) Doc.Undo(); else Doc.Redo();
+            box?.Focus();
+            e.Handled = true;
+            return;
+        }
         if (ctrl && e.Key == Key.O) { ChangeCar(); e.Handled = true; return; }
         if (e.Key == Key.F5) { TestRunGame(e.KeyModifiers.HasFlag(KeyModifiers.Shift)); e.Handled = true; return; }
         if (e.Key == Key.F6) { if (Doc.Sim != null) StopDrive(); else StartDrive(SimGround.Flat); e.Handled = true; return; }
@@ -1475,7 +1492,6 @@ public sealed partial class MainWindow : Window
 
     // ------- Realtime: sliders shade with fewer rays at once, the full quality follows when they stop -------
 
-    Dictionary<Prm, (uint[][] Colors, byte[]? Lods)>? shadeOld;
     bool shadeBusy, shadePending, shadeAsking;
     float shadeA = 0.45f, shadeS = 0.55f, shadeO = 0.85f;
     readonly DispatcherTimer shadeFinal = new() { Interval = TimeSpan.FromMilliseconds(500) };
@@ -1501,10 +1517,10 @@ public sealed partial class MainWindow : Window
         return r.Where(x => x.Item1 >= 0 && seen.Add(x.Item1) && (x.Item2 == null || ShadeWheels != 0)).ToList();
     }
 
-    void ShadeOne(Prm m, Vector3? turns, ShadeOptions opt, bool full, ShadeScene? scene, Dictionary<Prm, Matrix4x4?> worlds)
+    void ShadeOne(Prm m, Vector3? turns, ShadeOptions opt, bool full, ShadeScene? scene, Matrix4x4? world)
     {
         if (turns is { } axis && ShadeWheels == 1) Shader.ShadeSpun(m, opt, axis, full);
-        else Shader.Shade(m, opt, full, scene, worlds.TryGetValue(m, out var w) ? w : null);
+        else Shader.Shade(m, opt, full, scene, world);
     }
 
     List<(Prm Model, Vector3? Turns)> ShadedParts() =>
@@ -1525,44 +1541,60 @@ public sealed partial class MainWindow : Window
     {
         if (Doc.D == null || shadeAsking) return;
         (shadeA, shadeS, shadeO) = (ambient, sun, occlusion);
-        if (shadeOld == null)
+        if (!Doc.ShadingOnTop)
         {
             shadeAsking = true;
             var go = await AskSharedFiles(ShadeSharedFiles());
             shadeAsking = false;
-            if (!go) return;
-            Doc.Edit("Shade", () => { });
-            Doc.EndGesture();
-            // Every part that could be shaded, so going back also covers wheels switched on later
-            var keep = ShadeWheels;
-            ShadeWheels = 1;
-            var all = ShadedModels();
-            ShadeWheels = keep;
-            shadeOld = all.ToDictionary(m => m, m => (m.Faces.Select(f => (uint[])f.Colors.Clone()).ToArray(), m.OtherLods));
+            if (!go || Doc.D == null) return;
+            BeginShading();
         }
         shadeFinal.Stop();
         shadeFinal.Start();
         if (shadeBusy) { shadePending = true; return; }
         shadeBusy = true;
-        do
+        try
         {
-            shadePending = false;
-            await ShadeRun(false);
-        } while (shadePending);
-        shadeBusy = false;
+            do
+            {
+                shadePending = false;
+                await ShadeRun(false);
+            } while (shadePending);
+        }
+        finally { shadeBusy = false; }
+    }
+
+    /// <summary>Auto shade's one step for undo. Every part that could be shaded, so going back also covers wheels switched on later</summary>
+    void BeginShading()
+    {
+        var keep = ShadeWheels;
+        ShadeWheels = 1;
+        var all = ShadedModels();
+        ShadeWheels = keep;
+        Doc.BeginShading(all);
     }
 
     async Task ShadeRun(bool full)
     {
-        var parts = ShadedParts();
-        foreach (var (m, _) in parts) Doc.DirtyModels.Add(m);
+        var step = Doc.ShadingStep;
+        if (step == null) return;
+        // On copies: undo, a turned part or another car may come in between
+        var parts = ShadedParts().Select(x => (x.Model, x.Turns, Copy: x.Model.Copy(), Lods: x.Model.OtherLods)).ToList();
         var opt = ShadeNow(full ? 160 : 24);
         var (scene, worlds) = ShadeSceneNow();
         await Task.Run(() =>
         {
-            foreach (var (m, turns) in parts) ShadeOne(m, turns, opt, full, scene, worlds);
+            foreach (var (m, turns, copy, _) in parts) ShadeOne(copy, turns, opt, full, scene, worlds.GetValueOrDefault(m));
         });
         ShadeRuns++;
+        if (Doc.ShadingStep != step) return; // undone meanwhile: these colours are for nothing
+        foreach (var (m, _, copy, lods) in parts)
+        {
+            // Turned or sized meanwhile: the farther LODs keep their own colours rather than their old shape
+            if (!ReferenceEquals(m.OtherLods, lods)) copy.OtherLods = null;
+            m.TakeColours(copy);
+            Doc.DirtyModels.Add(m);
+        }
         Doc.ModelVersion++;
         Doc.Touch();
     }
@@ -1570,10 +1602,11 @@ public sealed partial class MainWindow : Window
     async void ShadeFinish()
     {
         shadeFinal.Stop();
-        if (shadeBusy || Doc.D == null || shadeOld == null) return;
+        if (shadeBusy || Doc.D == null || Doc.ShadingStep == null) return;
         shadeBusy = true;
-        await ShadeRun(true);
-        shadeBusy = false;
+        try { await ShadeRun(true); }
+        finally { shadeBusy = false; }
+        if (Doc.ShadingStep == null) return;
         Say("Shaded. Save keeps it, the first version of each model stays as .bak");
         Did("Shade");
     }
@@ -1581,18 +1614,8 @@ public sealed partial class MainWindow : Window
     /// <summary>Back to the colours from before the sliders were touched</summary>
     public void ShadeUndo()
     {
-        if (shadeOld == null) { Say("Nothing to go back to here. Undo (Ctrl+Z) takes back what was painted by hand, and the shading before it"); return; }
         shadeFinal.Stop();
-        foreach (var (m, old) in shadeOld)
-        {
-            for (int i = 0; i < m.Faces.Length; i++) Array.Copy(old.Colors[i], m.Faces[i].Colors, 4);
-            m.OtherLods = old.Lods;
-            Doc.DirtyModels.Remove(m);
-        }
-        shadeOld = null;
-        Doc.ModelVersion++;
-        Doc.Touch();
-        Say("Shading as it was");
+        Say(Doc.ShadingBack() ? "Shading as it was" : "Nothing to go back to here. Undo (Ctrl+Z) takes back what was painted by hand, and the shading before it");
     }
 
     public async Task ShadeAsked(float ambient, float sun, float occlusion)
@@ -1666,18 +1689,19 @@ public sealed partial class MainWindow : Window
     {
         if (Doc.D is not { } d) return;
         (shadeA, shadeS, shadeO) = (ambient, sun, occlusion);
+        if (!Doc.ShadingOnTop) BeginShading();
         var opt = ShadeNow(160);
         var (scene, worlds) = ShadeSceneNow();
         int n = 0;
         foreach (var (m, turns) in ShadedParts())
         {
-            ShadeOne(m, turns, opt, true, scene, worlds);
+            ShadeOne(m, turns, opt, true, scene, worlds.GetValueOrDefault(m));
             Doc.DirtyModels.Add(m);
             n++;
         }
         Doc.ModelVersion++;
         Doc.Touch();
-        Say($"Shaded {n} models" + (ShadeWheels == 0 ? ", the wheels left as they are" : ShadeWheels == 1 ? ", the wheels evenly all round" : "") + ". See it, then Save to keep it (the first version stays as .bak)");
+        Say($"Shaded {n} models" + (ShadeWheels == 0 ? ", the wheels left as they are" : ShadeWheels == 1 ? ", the wheels evenly all round" : "") + ". See it, then Save to keep it, or undo (the first version stays as .bak)");
         Did("Shade");
     }
 
@@ -1856,16 +1880,42 @@ public sealed partial class MainWindow : Window
     async Task RenameCar()
     {
         if (Doc.Car == null) return;
+        ApplyRaw(); // typed in parameters.txt a moment ago
         var folder = await Dialogs.Input(this, "New folder for " + Doc.Car.Folder + ":", Doc.Car.Folder);
-        if (string.IsNullOrWhiteSpace(folder) || folder == Doc.Car.Folder) return;
-        try
+        if (string.IsNullOrWhiteSpace(folder)) return;
+        await RenameTo(folder.Trim());
+    }
+
+    /// <summary>The car into another folder. It's saved first and opened again from there: nothing goes on pointing at the old one</summary>
+    public async Task<bool> RenameTo(string folder)
+    {
+        if (Doc.Car is not { } c || folder == c.Folder) return false;
+        if (!Car.ValidFolderName(folder)) { Say("Can't rename: that isn't a good folder name"); return false; }
+        if (GameFolder.IsStock(c.Folder)) { Say("Can't rename: " + c.Folder + " is one of the game's own cars, and the game looks for it there. Make a copy instead (File menu)"); return false; }
+        // The texture editor's painting belongs to the files as they are now
+        if (TextureEditor != null && !await TextureEditor.AskClose()) return false;
+        // Only big and small letters: the paths of other cars still fit
+        var others = folder.Equals(c.Folder, StringComparison.OrdinalIgnoreCase) ? new List<string>() : c.CarsUsingFolder();
+        if (others.Count > 0 && await Dialogs.Ask(this, string.Join(", ", others.Take(6)) + (others.Count > 6 ? " and others use" : others.Count == 1 ? " uses" : " use") + " files of cars\\" + c.Folder +
+            " and would lose them.", "Rename it anyway", "Cancel") != 0) return false;
+        if (Doc.Modified) Save();
+        if (Doc.Modified) return false; // it said why
+        paramWatcher?.Dispose();
+        paramWatcher = null;
+        texWatcher?.Dispose();
+        texWatcher = null;
+        DropObjLinks();
+        try { c.Rename(folder); }
+        catch (Exception ex)
         {
-            Doc.Car.Rename(folder);
-            LoadCarList();
-            Settings.LastCar = folder;
-            Say("Renamed to " + folder);
+            WatchParameters();
+            Say("Can't rename: " + ex.Message);
+            return false;
         }
-        catch (Exception ex) { Say("Can't rename: " + ex.Message); }
+        LoadCarList();
+        PickCar(folder);
+        Say("Renamed to " + folder);
+        return true;
     }
 
     /// <summary>The readme window; Write it and pack goes on to the zip</summary>
@@ -1923,25 +1973,38 @@ public sealed partial class MainWindow : Window
 
     // --------------------------- Raw file ---------------------------
 
-    bool rawDirty;
+    bool rawDirty, applyingRaw;
     string? rawLast;  // what we filled in: only something else is an edit
     void RefreshRaw()
     {
         if (Doc.Car == null) return;
         rawTimer.Stop();
-        rawLast = Doc.Car.CurrentText().Replace("\0", "");
-        rawText.Text = rawLast;
+        rawFresh.Stop();
         rawDirty = false;
+        rawLast = Doc.Car.PreviewText().Replace("\0", "");
+        if (rawText.Text == rawLast) return;
+        int caret = rawText.CaretIndex;
+        rawText.Text = rawLast;
+        // The box's own undo would go back to a text the car isn't at any more
+        rawText.IsUndoEnabled = false;
+        rawText.IsUndoEnabled = true;
+        rawText.CaretIndex = Math.Min(caret, rawLast.Length);
+    }
+
+    // The car changed elsewhere: its text again, unless something is being typed there
+    void RawCatchUp()
+    {
+        rawFresh.Stop();
+        if (rawDirty && rawText.Text == rawLast) RefreshRaw();
     }
 
     void ApplyRaw()
     {
         if (Doc.Car == null || rawText.Text == null || rawText.Text == rawLast) return;
+        rawTimer.Stop();
         rawLast = rawText.Text;
-        Doc.Edit("Edit the file", () => { });
-        Doc.Car.LoadText(rawText.Text);
-        Doc.ReloadModels();
-        Doc.EndGesture();
-        Doc.Touch();
+        applyingRaw = true;
+        try { Doc.EditText(rawText.Text); }
+        finally { applyingRaw = false; }
     }
 }

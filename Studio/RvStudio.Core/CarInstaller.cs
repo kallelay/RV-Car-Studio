@@ -88,6 +88,8 @@ public sealed class InstallRecord
     public readonly List<string> Cars = new();
     /// <summary>Folders it made, from the game folder, outermost first</summary>
     public readonly List<string> Dirs = new();
+    /// <summary>The folder of the game it went into: "" the root, or the writable pack (packs\local)</summary>
+    public string Into = "";
     /// <summary>Files it made, from the game folder, with their SHA-256</summary>
     public readonly List<(string Rel, string Hash)> Files = new();
 }
@@ -118,7 +120,7 @@ public static class CarInstaller
 
     // ------------------------------------------------------------ names
 
-    static bool SafePart(string p) =>
+    internal static bool SafePart(string p) =>
         p != "" && p != "." && p != ".." && p.IndexOfAny(Path.GetInvalidFileNameChars()) < 0 &&
         p.IndexOfAny(new[] { ':', '*', '?', '"', '<', '>', '|', '\\', '/' }) < 0 && !p.Any(char.IsControl) &&
         !p.EndsWith(' ') && !p.EndsWith('.') &&
@@ -134,7 +136,7 @@ public static class CarInstaller
         return string.Join('\\', parts);
     }
 
-    public static bool ValidFolder(string name) => Car.ValidFolderName(name) && SafePart(name) && name == name.Trim();
+    public static bool ValidFolder(string name) => Car.ValidFolderName(name);
 
     static bool Junk(string rel)
     {
@@ -354,7 +356,7 @@ public static class CarInstaller
             if (c.Extras.Count > 0)
                 c.Issues.Add(new(InstallLevel.Note, "Also installs files it needs that your game doesn't have: " + Few(c.Extras.Keys, 6)));
             foreach (var (rel, _) in c.Extras)
-                if (File.Exists(Path.Combine(game.Root, rel))) c.Issues.Add(new(InstallLevel.Error, rel + " exists already"));
+                if (File.Exists(Path.Combine(game.HomeLayer, rel.Replace('\\', Path.DirectorySeparatorChar)))) c.Issues.Add(new(InstallLevel.Error, rel + " exists already"));
         }
 
         if (plan.Cars.Count == 0 && !plan.Issues.Any(i => i.Level == InstallLevel.Error))
@@ -444,18 +446,22 @@ public static class CarInstaller
         if (todo.GroupBy(t => t.Rel, StringComparer.OrdinalIgnoreCase).Any(g => g.Count() > 1)) throw new InvalidOperationException("Two files would get the same place");
         foreach (var t in todo)
         {
-            var full = Inside(game.Root, t.Rel);
+            var full = Inside(game.HomeLayer, t.Rel);
             if (File.Exists(full) || Directory.Exists(full)) throw new IOException(t.Rel + " exists already. Nothing was installed");
         }
 
-        var rec = new InstallRecord { When = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"), Source = plan.Source };
+        var rec = new InstallRecord
+        {
+            When = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"), Source = plan.Source,
+            Into = game.HomeLayer == game.Root ? "" : Path.GetRelativePath(game.Root, game.HomeLayer).Replace('/', '\\')
+        };
         rec.Cars.AddRange(cars.Select(c => c.Folder));
         try
         {
             foreach (var t in todo)
             {
-                var full = Inside(game.Root, t.Rel);
-                MakeDirs(game.Root, Path.GetDirectoryName(t.Rel.Replace('\\', Path.DirectorySeparatorChar))!, rec);
+                var full = Inside(game.HomeLayer, t.Rel);
+                MakeDirs(game.HomeLayer, Path.GetDirectoryName(t.Rel.Replace('\\', Path.DirectorySeparatorChar))!, rec);
                 // CreateNew: if something appeared there meanwhile this fails instead of replacing it
                 using (var o = new FileStream(full, FileMode.CreateNew, FileAccess.Write))
                 {
@@ -509,6 +515,7 @@ public static class CarInstaller
         var sb = new StringBuilder("RV Car Studio install\n");
         sb.Append("when\t").Append(rec.When).Append('\n');
         sb.Append("source\t").Append(rec.Source).Append('\n');
+        if (rec.Into != "") sb.Append("into\t").Append(rec.Into).Append('\n');
         foreach (var c in rec.Cars) sb.Append("car\t").Append(c).Append('\n');
         foreach (var d in rec.Dirs) sb.Append("dir\t").Append(d).Append('\n');
         foreach (var (rel, hash) in rec.Files) sb.Append("file\t").Append(hash).Append('\t').Append(rel).Append('\n');
@@ -535,6 +542,7 @@ public static class CarInstaller
                 {
                     case "when": rec.When = p[1]; break;
                     case "source": rec.Source = p[1]; break;
+                    case "into": rec.Into = p[1]; break;
                     case "car": rec.Cars.Add(p[1]); break;
                     case "dir": rec.Dirs.Add(p[1]); break;
                     case "file" when p.Length >= 3: rec.Files.Add((p[2], p[1])); break;
@@ -569,18 +577,20 @@ public static class CarInstaller
         foreach (var (rel, hash) in rec.Files)
         {
             string full;
-            try { full = Inside(game.Root, rel); } catch (InvalidOperationException) { continue; }
+            try { full = Inside(Place(game, rec), rel); } catch (InvalidOperationException) { continue; }
             if (File.Exists(full) && hash != "" && Hash(full) != hash) r.Add(rel);
         }
         return r;
     }
+
+    static string Place(GameFolder game, InstallRecord rec) => rec.Into == "" ? game.Root : Inside(game.Root, rec.Into);
 
     static void Remove(GameFolder game, InstallRecord rec, bool evenChanged, UndoResult r)
     {
         foreach (var (rel, hash) in rec.Files)
         {
             string full;
-            try { full = Inside(game.Root, rel); } catch (InvalidOperationException) { continue; } // a record somebody edited
+            try { full = Inside(Place(game, rec), rel); } catch (InvalidOperationException) { continue; } // a record somebody edited
             if (!File.Exists(full)) continue;
             if (!evenChanged && hash != "" && Hash(full) != hash) { r.Changed.Add(rel); continue; }
             File.SetAttributes(full, FileAttributes.Normal);
@@ -590,7 +600,7 @@ public static class CarInstaller
         foreach (var rel in rec.Dirs.OrderByDescending(d => d.Length))
         {
             string full;
-            try { full = Inside(game.Root, rel); } catch (InvalidOperationException) { continue; }
+            try { full = Inside(Place(game, rec), rel); } catch (InvalidOperationException) { continue; }
             if (!Directory.Exists(full)) continue;
             if (Directory.EnumerateFileSystemEntries(full).Any()) r.DirsKept.Add(rel);
             else Directory.Delete(full);

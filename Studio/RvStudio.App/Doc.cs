@@ -55,7 +55,27 @@ public sealed partial class Doc
     public float Snap = 0.5f;
     public GizmoTool Tool = GizmoTool.Move;
 
-    sealed record UndoState(string Label, CarData Data, List<(Prm Model, PrmVertex[] Verts, byte[]? Lods, short[] Faces, float[] Uvs, (uint[] Colours, FaceFlags[] Flags)? Paint)> Models, Hull? Hull, bool HullDirty);
+    /// <summary>A model as it was. Dirty: not as its file has it, so once undo is back there it's still to be saved</summary>
+    sealed class ModelState
+    {
+        public required Prm Model;
+        public required PrmVertex[] Verts;
+        public byte[]? Lods;
+        public required short[] Faces;
+        public required float[] Uvs;
+        public (uint[] Colours, FaceFlags[] Flags)? Paint;
+        public bool Dirty;
+    }
+
+    sealed class UndoState(string label, CarData data, Hull? hull, bool hullDirty)
+    {
+        public readonly string Label = label;
+        public readonly CarData Data = data;
+        public readonly List<ModelState> Models = new();
+        public readonly Hull? Hull = hull;
+        public bool HullDirty = hullDirty;
+        public Car.TextState? Text; // only for what was typed in parameters.txt
+    }
 
     /// <summary>The collision hull, as it will be saved</summary>
     public Hull? Hull;
@@ -179,6 +199,7 @@ public sealed partial class Doc
     }
 
     readonly Stack<UndoState> undo = new(), redo = new();
+    IEnumerable<UndoState> Steps => undo.Concat(redo);
     string? openLabel;
     DateTime openTime;
 
@@ -214,6 +235,7 @@ public sealed partial class Doc
         SetBrush(null);
         ReloadModels();
         undo.Clear(); redo.Clear();
+        shading = null;
         Sel = new Selection(SelKind.Body);
         Hidden.Clear();
         PartViews.Clear();
@@ -236,18 +258,46 @@ public sealed partial class Doc
         TextureVersion++;
     }
 
+    /// <summary>Models that weren't there are looked for again: a path or a slot changed. What's changed here and not saved yet stays</summary>
+    public void RefreshModels()
+    {
+        foreach (var k in Models.Where(kv => kv.Value == null).Select(kv => kv.Key).ToList()) Models.Remove(k);
+        ModelVersion++;
+        TextureVersion++;
+    }
+
     /// <summary>Read a model file again: it was changed on disk</summary>
     public void ReloadModel(string rel)
     {
         foreach (var k in Models.Keys.Where(k => k.Equals(rel, StringComparison.OrdinalIgnoreCase)).ToList())
         {
-            if (Models[k] is { } old) DirtyModels.Remove(old);
+            if (Models[k] is { } old)
+            {
+                DirtyModels.Remove(old);
+                foreach (var s in Steps) s.Models.RemoveAll(x => x.Model == old);
+            }
             Models.Remove(k);
         }
         ModelVersion++;
         TextureVersion++;
         PartsChanged?.Invoke();
         Changed?.Invoke();
+    }
+
+    /// <summary>parameters.txt as somebody typed it, one step undo takes back, text and all</summary>
+    public void EditText(string text)
+    {
+        if (Car is not { } c) return;
+        EndGesture();
+        Edit("Edit the file", () =>
+        {
+            undo.Peek().Text = c.TextNow;
+            c.LoadText(text);
+            RefreshModels();
+        });
+        EndGesture();
+        PartsChanged?.Invoke();
+        SelectionChanged?.Invoke();
     }
 
     /// <summary>All the car's values at once, as one step undo takes back</summary>
@@ -303,7 +353,7 @@ public sealed partial class Doc
         // A drag is one step however long it takes. Typing joins up while it goes on
         if (label != openLabel || (!InGesture && (now - openTime).TotalSeconds > 1.5))
         {
-            undo.Push(new UndoState(label, Car.Data.Clone(), new(), HullCopy(), HullDirty));
+            undo.Push(new UndoState(label, Car.Data.Clone(), HullCopy(), HullDirty));
             redo.Clear();
             NoteEdit();
         }
@@ -337,21 +387,36 @@ public sealed partial class Doc
     void Step(Stack<UndoState> from, Stack<UndoState> to)
     {
         var s = from.Pop();
-        to.Push(new UndoState(s.Label, Car!.Data, s.Models.Select(m => (m.Model, m.Model.Verts, m.Model.OtherLods, m.Model.FaceIndices(), UvKit.Copy(m.Model), m.Paint != null ? PaintOf(m.Model) : ((uint[], FaceFlags[])?)null)).ToList(), HullCopy(), HullDirty));
+        var back = new UndoState(s.Label, Car!.Data, HullCopy(), HullDirty);
+        foreach (var x in s.Models) back.Models.Add(StateOf(x.Model, x.Paint != null));
+        if (s.Text != null) back.Text = Car.TextNow;
+        to.Push(back);
         Car.Data = s.Data;
+        if (s.Text != null) { Car.PutText(s.Text); RefreshModels(); }
         Hull = s.Hull;
         HullDirty = s.HullDirty;
-        foreach (var (m, v, l, faces, uvs, paint) in s.Models)
+        foreach (var x in s.Models)
         {
-            m.Verts = v;
-            m.OtherLods = l;
-            m.SetFaceIndices(faces);
-            UvKit.Paste(m, uvs);
-            if (paint is { } pt) PutPaint(m, pt);
+            var m = x.Model;
+            m.Verts = x.Verts;
+            m.OtherLods = x.Lods;
+            m.SetFaceIndices(x.Faces);
+            UvKit.Paste(m, x.Uvs);
+            if (x.Paint is { } pt) PutPaint(m, pt);
             m.ComputeBounds();
+            if (x.Dirty) DirtyModels.Add(m); else DirtyModels.Remove(m);
         }
         if (s.Models.Count > 0) ModelVersion++;
         openLabel = null;
+        // What was picked may be gone: a sphere just added
+        if ((Sel.Kind == SelKind.HullSphere && Sel.Index >= (Hull?.Spheres.Count ?? 0)) || (Sel.Kind == SelKind.HullPart && Sel.Index >= (Hull?.Convex.Count ?? 0)))
+            Sel = new Selection(SelKind.None);
+        if (VertexMode && !CanEditVertices(VertexPart)) LeaveVertexMode();
+        else if (VertexMode && PickedVerts.Count > 0)
+        {
+            int n = VertexPositions().Length;
+            if (PickedVerts.RemoveWhere(i => i >= n) > 0) VerticesChanged?.Invoke();
+        }
         PartsChanged?.Invoke();
         Changed?.Invoke();
         SelectionChanged?.Invoke();
@@ -367,8 +432,11 @@ public sealed partial class Doc
     public void Save()
     {
         if (Car == null) return;
+        // From here on, a step back (or forward) isn't what's on disk any more: it's a change to save again
+        bool typed = Car.TextNow.Edited;
         Car.Save();
-        foreach (var m in DirtyModels)
+        if (typed) foreach (var s in Steps) if (s.Text != null) s.Text = s.Text with { Edited = true };
+        foreach (var m in DirtyModels.ToList())
         {
             var rel = Models.FirstOrDefault(kv => kv.Value == m).Key;
             if (rel == null) continue;
@@ -376,6 +444,8 @@ public sealed partial class Doc
             Files.Backup(target);
             m.Save(target);
             m.FilePath = target;
+            DirtyModels.Remove(m);
+            foreach (var x in Steps.SelectMany(s => s.Models)) if (x.Model == m) x.Dirty = true;
         }
         DirtyModels.Clear();
         if (HullDirty && Hull != null)
@@ -388,6 +458,7 @@ public sealed partial class Doc
             var path = Car.Game.WritePath(Car.Data.Coll);
             Files.Backup(path);
             Hull.Save(path);
+            foreach (var s in Steps) if (s.Hull != null && s.Data.Coll.Equals(Car.Data.Coll, StringComparison.OrdinalIgnoreCase)) s.HullDirty = true;
         }
         HullDirty = false;
         Changed?.Invoke();
@@ -666,7 +737,7 @@ public sealed partial class Doc
         {
             int slot = SlotFor(d, rel);
             d.Models[slot] = rel;
-            Models.Remove(rel);
+            if (Models.TryGetValue(rel, out var had) && had == null) Models.Remove(rel); // it wasn't there before
             var m = Model(slot);
             foreach (var (i, _, _) in s.HasFourCorners ? Corners2(s.Index) : new[] { (s.Index, false, false) })
                 switch (s.Kind)
@@ -832,8 +903,13 @@ public sealed partial class Doc
     {
         var top = undo.Count > 0 ? undo.Peek() : null;
         if (top == null || top.Label != label) return;
-        if (!top.Models.Any(x => x.Model == m)) top.Models.Add((m, m.Verts, m.OtherLods, m.FaceIndices(), UvKit.Copy(m), paint ? PaintOf(m) : null));
+        if (!top.Models.Any(x => x.Model == m)) top.Models.Add(StateOf(m, paint));
     }
+
+    ModelState StateOf(Prm m, bool paint) => new()
+    {
+        Model = m, Verts = m.Verts, Lods = m.OtherLods, Faces = m.FaceIndices(), Uvs = UvKit.Copy(m), Paint = paint ? PaintOf(m) : null, Dirty = DirtyModels.Contains(m)
+    };
 
     /// <summary>Turn the model of what's selected around its origin. Stays in memory until Save</summary>
     public void Rotate(Selection s, Vector3 axis, float angle)

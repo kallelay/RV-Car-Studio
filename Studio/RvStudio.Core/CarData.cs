@@ -164,6 +164,12 @@ public sealed class CarData
         d.Inertia[0] = V(b, "Inertia");
         d.Inertia[1] = V(b, "Inertia#1");
         d.Inertia[2] = V(b, "Inertia#2");
+        if (!b.Has("Inertia#1"))
+        {
+            // All nine on one line: the same to the game
+            var nine = b.Numbers("Inertia", 9);
+            for (int i = 1; i < 3; i++) d.Inertia[i] = new Vector3((float)nine[i * 3], (float)nine[i * 3 + 1], (float)nine[i * 3 + 2]);
+        }
         d.Hardness = b.Num("Hardness");
         d.Resistance = b.Num("Resistance");
         d.AngRes = b.Num("AngRes");
@@ -254,7 +260,22 @@ public sealed class CarData
     static string F(double d) => d.ToString("0.000000", CultureInfo.InvariantCulture);
     static string V3(Vector3 v) => F(v.X) + " " + F(v.Y) + " " + F(v.Z);
     static string B(bool v) => v ? "TRUE" : "FALSE";
-    static string Q(string s) => "\"" + s + "\"";
+    static string Q(string s) => "\"" + Clean(s) + "\"";
+    // The game's names are in plain western letters: others become the nearest one
+    static string QName(string s) => Q(Readme.Latin1Safe(s));
+
+    // In quotes, on one line: a quote inside would end the value there, a line break the line
+    static string Clean(string s)
+    {
+        if (!s.Any(ch => ch == '"' || char.IsControl(ch))) return s;
+        var sb = new System.Text.StringBuilder(s.Length);
+        foreach (var ch in s)
+            if (ch == '"') sb.Append('\'');
+            else if (!char.IsControl(ch)) sb.Append(ch);
+            else if (sb.Length > 0 && sb[^1] != ' ') sb.Append(' ');
+        return sb.ToString();
+    }
+
     static string I(int v) => v.ToString(CultureInfo.InvariantCulture);
     static string QOpt(string s) => s == "" ? "" : Q(s);
 
@@ -265,7 +286,7 @@ public sealed class CarData
         void A(string b, string k, string v) => r.Add(new(b, k, v));
         void X(string b, string k, string v) => r.Add(new(b, k, v, true));
 
-        A("", "Name", Q(Name));
+        A("", "Name", QName(Name));
         for (int i = 0; i < 19; i++) A("", "MODEL " + i, Q(Models[i]));
         A("", "TPAGE", Q(TPage));
         A("", "COLL", Q(Coll));

@@ -171,15 +171,50 @@ public sealed partial class Doc
         for (int i = 0; i < p.Flags.Length; i++) { Array.Copy(p.Colours, i * 4, m.Faces[i].Colors, 0, 4); m.Faces[i].Flags = p.Flags[i]; }
     }
 
-    /// <summary>An undo step back to these colours: the shading from before Auto shade, once painting goes on from there</summary>
-    public void KeepForUndo(string label, IEnumerable<(Prm Model, uint[][] Colours, byte[]? Lods)> before)
+    // ------------------------------ auto shade ------------------------------
+
+    UndoState? shading;
+
+    /// <summary>Auto shade's undo step, taken before its first colours. Null once it's undone, or painting went on from there</summary>
+    public object? ShadingStep => shading != null && undo.Contains(shading) ? shading : null;
+
+    /// <summary>Auto shade carries on in the same step: nothing else was changed since</summary>
+    public bool ShadingOnTop => shading != null && undo.Count > 0 && undo.Peek() == shading;
+
+    public void BeginShading(IEnumerable<Prm> models)
     {
+        EndStroke();
         EndGesture();
-        Edit(label, () =>
+        var all = models.ToList();
+        Edit("Shade", () => { foreach (var m in all) Remember("Shade", m, true); });
+        EndGesture();
+        shading = undo.Peek();
+    }
+
+    public void EndShading() => shading = null;
+
+    /// <summary>Back to the colours from before auto shade. What was changed since stays. False: there's nothing to go back to</summary>
+    public bool ShadingBack()
+    {
+        if (ShadingStep == null || shading is not { } was) return false;
+        shading = null;
+        if (undo.Peek() == was) { Undo(); return true; }
+        EndGesture();
+        Edit("Shading as it was", () =>
         {
-            foreach (var (m, colours, lods) in before)
-                undo.Peek().Models.Add((m, m.Verts, lods, m.FaceIndices(), UvKit.Copy(m), (colours.SelectMany(c => c).ToArray(), m.Faces.Select(f => f.Flags).ToArray())));
+            foreach (var x in was.Models)
+            {
+                Remember("Shading as it was", x.Model, true);
+                var old = x.Model.Copy();
+                if (x.Paint is { } p && p.Flags.Length == old.Faces.Length)
+                    for (int i = 0; i < old.Faces.Length; i++) Array.Copy(p.Colours, i * 4, old.Faces[i].Colors, 0, 4);
+                old.OtherLods = x.Lods;
+                x.Model.TakeColours(old);
+                DirtyModels.Add(x.Model);
+            }
+            ModelVersion++;
         });
         EndGesture();
+        return true;
     }
 }

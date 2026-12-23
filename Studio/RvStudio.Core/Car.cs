@@ -15,7 +15,9 @@ public sealed class GameFolder
     public readonly IReadOnlyList<string> Layers;
     /// <summary>Where edits of things in read-only packs go</summary>
     public readonly string WritableLayer;
-    public string CarsDir => Path.Combine(Root, "cars");
+    /// <summary>Where new cars go: the root, or the writable pack when the packlist leaves the root out (the game doesn't read it then)</summary>
+    public string HomeLayer => Layers.Contains(Root) ? Root : WritableLayer;
+    public string CarsDir => Path.Combine(HomeLayer, "cars");
 
     /// <summary>The packlist the layers come from (its name without .txt, as RVGL's -packlist wants it), null if none</summary>
     public readonly string? PackList;
@@ -48,6 +50,9 @@ public sealed class GameFolder
             int Rank(string n) => n.ToLowerInvariant() switch { "game_files" => 0, "rvgl_assets" => 1, "soundtrack" => 2, "local" => 9, _ => 5 };
             foreach (var d in Directory.GetDirectories(Path.Combine(Root, "packs")).OrderBy(d => Rank(Names.File(d))).ThenBy(d => d, StringComparer.OrdinalIgnoreCase))
                 layers.Add(d);
+            // Made by the first change of a car in a pack: read from then on
+            var local = Path.Combine(Root, "packs", "local");
+            if (!layers.Contains(local, StringComparer.OrdinalIgnoreCase)) layers.Add(local);
         }
         if (layers.Count == 0) layers.Add(Root);
         Layers = layers;
@@ -128,6 +133,8 @@ public sealed class GameFolder
         if (cars > 0 && stock == 0) warnings.Add("None of the game's own cars is here: this looks like a mod folder (like packs\\local) rather than the game.");
         if (Find("cars\\misc\\aerial.m") == null && Find("models\\aerial.m") == null && cars > 0)
             warnings.Add("The game's shared files (cars\\misc) aren't here: aerials and some wheels won't show.");
+        if (PackList != null && !Layers.Contains(WritableLayer, StringComparer.OrdinalIgnoreCase))
+            warnings.Add("The game's list of packs (" + PackList + ".txt) doesn't have \"local\", where changes to cars in packs are written: the game wouldn't show them. Add the line   local *   at its end.");
         var where = Layers.Count > 1 ? string.Join(", ", Layers.Select(l => l == Root ? "(the folder itself)" : Names.File(l))) : "";
         var summary = "Game folder: " + Root +
                       "\nRVGL: " + (exe ?? "not found") +
@@ -196,7 +203,7 @@ public sealed class GameFolder
     public string CarHome(string folder)
     {
         var layer = CarLayer(folder);
-        if (layer == null || layer == Root || layer == WritableLayer) return Path.Combine(layer ?? Root, "cars", folder);
+        if (layer == null || layer == Root || layer == WritableLayer) return Path.Combine(layer ?? HomeLayer, "cars", folder);
         return Path.Combine(WritableLayer, "cars", folder);
     }
 
@@ -259,7 +266,10 @@ public sealed class GameFolder
         {
             var p = Find("cars\\" + folder + "\\parameters.txt");
             if (p == null) continue;
-            var name = ParamFile.Load(p).Main.Str("Name");
+            // One car that can't be read doesn't take the whole list away
+            string name;
+            try { name = ParamFile.Load(p).Main.Str("Name"); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { name = "(can't be read)"; }
             yield return new CarEntry(folder, name == "" ? "(no name)" : name, IsStock(folder));
         }
     }
@@ -304,6 +314,16 @@ public sealed class Car
         Data = CarData.From(File_, GameFolder.IsStock(Folder));
         baseEntries = Data.Emit();
         textEdited = File_.Text != savedText;
+    }
+
+    /// <summary>The file's text and the values that stand in it, for undo. Edited: something else than values differs from the file on disk</summary>
+    public sealed record TextState(string Text, List<ParamEntry> Base, bool Edited);
+    public TextState TextNow => new(File_.Text, baseEntries, textEdited);
+    public void PutText(TextState s)
+    {
+        File_ = new ParamFile(s.Text);
+        baseEntries = s.Base;
+        textEdited = s.Edited;
     }
 
     /// <summary>Changes that aren't on disk yet. Only a Save that worked clears it: showing the text, or a save that failed, doesn't</summary>
@@ -351,9 +371,7 @@ public sealed class Car
         var content = CurrentText();
         var target = Game.WritePath(ParamRel);
         Files.Backup(target);
-        var tmp = target + ".tmp";
-        File.WriteAllText(tmp, content, ParamFile.FileEncoding);
-        File.Move(tmp, target, true);
+        Files.Write(target, w => w.Write(ParamFile.FileEncoding.GetBytes(content)));
         Saved();
     }
 
@@ -373,20 +391,51 @@ public sealed class Car
     }
 
     public static bool ValidFolderName(string name) =>
-        name.Trim() != "" && name.IndexOfAny(Path.GetInvalidFileNameChars()) < 0 && name.IndexOfAny(new[] { ';', '"', '\\', '/' }) < 0;
+        name == name.Trim() && CarInstaller.SafePart(name) && !name.Contains(';');
 
     public void Rename(string newFolder)
     {
         if (!ValidFolderName(newFolder)) throw new ArgumentException("That isn't a good folder name");
-        var dest = Path.Combine(Game.CarsDir, newFolder);
-        if (Game.CarLayer(newFolder) != null) throw new IOException("There already is a car " + newFolder);
-        if (Game.CarLayer(Folder) != Game.Root) throw new InvalidOperationException("This car lives in a pack. Make a copy instead");
+        // Only big and small letters changed: the same folder, still the car's own
+        bool same = newFolder.Equals(Folder, StringComparison.OrdinalIgnoreCase);
+        if (!same && Game.CarLayer(newFolder) != null) throw new IOException("There already is a car " + newFolder);
+        var layer = Game.CarLayer(Folder);
+        if (layer == null || (layer != Game.Root && layer != Game.WritableLayer) || Game.Layers.Count(l => Directory.Exists(Path.Combine(l, "cars", Folder))) != 1)
+            throw new InvalidOperationException("This car lives in a pack. Make a copy instead");
         if (Modified) Save();
-        Directory.Move(Dir, dest);
-        var old = Folder;
+        var (old, from) = (Folder, Dir);
+        var to = Path.Combine(layer, "cars", newFolder);
+        Directory.Move(from, to);
         Folder = newFolder;
         Repoint(old, newFolder);
-        Save();
+        try { Save(); }
+        catch
+        {
+            // Its paths couldn't be written: as it was, rather than a car that points at a folder that's gone
+            Folder = old;
+            Repoint(newFolder, old);
+            Directory.Move(to, from);
+            throw;
+        }
+    }
+
+    /// <summary>Other cars that use files of this car's folder: they'd lose them if it's renamed</summary>
+    public List<string> CarsUsingFolder()
+    {
+        var r = new List<string>();
+        var prefix = "cars\\" + Folder + "\\";
+        foreach (var name in Game.CarFolders())
+        {
+            if (name.Equals(Folder, StringComparison.OrdinalIgnoreCase) || Game.Find("cars\\" + name + "\\parameters.txt") is not { } p) continue;
+            try
+            {
+                var m = ParamFile.Load(p).Main;
+                if (Enumerable.Range(0, 19).Select(i => "MODEL " + i).Concat(new[] { "TPAGE", "COLL", "TCARBOX", "TSHADOW", "SFXENGINE", "SFXHONK", "SFXSERVO" })
+                    .Any(k => Norm(m.Str(k)).StartsWith(prefix, StringComparison.OrdinalIgnoreCase))) r.Add(name);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
+        return r;
     }
 
     /// <summary>A new car: a copy of another one, in its own folder, pointing to its own files</summary>
@@ -397,23 +446,33 @@ public sealed class Car
         var files = game.CarFiles(templateFolder);
         if (files.Count == 0) throw new DirectoryNotFoundException(templateFolder);
         if (game.CarLayer(newFolder) != null) throw new IOException("There already is a car " + newFolder);
-        Directory.CreateDirectory(dest);
-        var prefix = "cars\\" + templateFolder + "\\";
-        foreach (var (rel, f) in files)
+        bool made = !Directory.Exists(dest);
+        try
         {
-            if (f.EndsWith(".bak", StringComparison.OrdinalIgnoreCase) || f.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase)) continue;
-            var to = Path.Combine(dest, rel[prefix.Length..].Replace('\\', Path.DirectorySeparatorChar));
-            Directory.CreateDirectory(Path.GetDirectoryName(to)!);
-            File.Copy(f, to);
-        }
+            Directory.CreateDirectory(dest);
+            var prefix = "cars\\" + templateFolder + "\\";
+            foreach (var (rel, f) in files)
+            {
+                if (f.EndsWith(".bak", StringComparison.OrdinalIgnoreCase) || f.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase)) continue;
+                var to = Path.Combine(dest, rel[prefix.Length..].Replace('\\', Path.DirectorySeparatorChar));
+                Directory.CreateDirectory(Path.GetDirectoryName(to)!);
+                File.Copy(f, to);
+            }
 
-        var c = new Car(game, newFolder);
-        c.Repoint(templateFolder, newFolder);
-        c.Data.Name = newName;
-        c.CurrentText();
-        File.WriteAllText(c.ParamPath, c.File_.Text, ParamFile.FileEncoding);
-        c.Saved();
-        return c;
+            var c = new Car(game, newFolder);
+            c.Repoint(templateFolder, newFolder);
+            c.Data.Name = newName;
+            c.CurrentText();
+            File.WriteAllText(c.ParamPath, c.File_.Text, ParamFile.FileEncoding);
+            c.Saved();
+            return c;
+        }
+        catch
+        {
+            // Half a car would be in the way of the next try. Only the folder made here goes
+            if (made) try { Directory.Delete(dest, true); } catch (Exception) { }
+            throw;
+        }
     }
 
     /// <summary>
@@ -423,6 +482,7 @@ public sealed class Car
     {
         var c = CreateFrom(Game, Folder, newFolder, newName);
         var d = Data.Clone();
+        c.LoadText(PreviewText()); // what was typed in the file comes along too
         var old = c.Data;
         c.Data = d;
         c.Repoint(Folder, newFolder);
@@ -529,19 +589,20 @@ public sealed class Car
         try
         {
             File.Delete(tmp);
-            PackTo(tmp, withExternal);
-            File.Move(tmp, zipPath, true);
+            PackTo(tmp, withExternal, Path.GetFullPath(zipPath));
+            Files.Place(tmp, zipPath);
         }
         finally { File.Delete(tmp); }
     }
 
-    void PackTo(string zipPath, bool withExternal)
+    void PackTo(string zipPath, bool withExternal, string older)
     {
         using var zip = ZipFile.Open(zipPath, ZipArchiveMode.Create);
         foreach (var (rel, f) in Game.CarFiles(Folder))
         {
             var ext = Path.GetExtension(f).ToLowerInvariant();
             if (ext is ".bak" or ".tmp") continue;
+            if (Path.GetFullPath(f).Equals(older, StringComparison.OrdinalIgnoreCase)) continue; // packed into the car's own folder before
             zip.CreateEntryFromFile(f, rel.Replace('\\', '/'));
         }
         if (!withExternal) return;
@@ -560,10 +621,23 @@ public static class Files
         try
         {
             using (var w = new BinaryWriter(File.Create(tmp))) write(w);
-            File.Move(tmp, path, true);
+            Place(tmp, path);
         }
         catch { try { File.Delete(tmp); } catch (Exception) { } throw; }
     }
+
+    /// <summary>
+    /// The finished file to its place. Dropbox, a virus scanner or the game may be reading the old one just then: tried
+    /// again for a second before it counts as failed. A write protected file fails at once
+    /// </summary>
+    public static void Place(string tmp, string path)
+    {
+        for (int i = 0; ; i++)
+            try { File.Move(tmp, path, true); return; }
+            catch (Exception ex) when (i < 9 && ex is IOException or UnauthorizedAccessException && File.Exists(tmp) && !Protected(path)) { Thread.Sleep(20 + i * 20); }
+    }
+
+    static bool Protected(string path) => Directory.Exists(path) || (File.Exists(path) && (File.GetAttributes(path) & FileAttributes.ReadOnly) != 0);
 
     public static void Backup(string path)
     {
