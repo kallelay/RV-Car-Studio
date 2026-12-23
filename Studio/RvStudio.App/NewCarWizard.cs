@@ -218,6 +218,9 @@ public sealed class NewCarWizard : Window
             try { using var b = Images.Load(textureBox.Text.Trim()); if (b == null) bad = "The texture can't be read as a picture (" + Names.File(textureBox.Text) + "): use a .bmp, .png or .jpg"; }
             catch (Exception ex) { bad = "The texture can't be read (" + Names.File(textureBox.Text) + "): " + ex.Message; }
         }
+        if (bad == null && !string.IsNullOrWhiteSpace(bodyBox.Text))
+            bad = CarChecker.SizeProblem(CarTools.LoadModelFile(bodyBox.Text.Trim()),
+                string.IsNullOrWhiteSpace(wheelBox.Text) ? Array.Empty<Prm>() : new[] { CarTools.LoadModelFile(wheelBox.Text.Trim()) });
         problem.Text = bad ?? "";
         return bad == null;
     }

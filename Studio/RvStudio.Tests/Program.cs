@@ -435,6 +435,10 @@ void WritePass()
         var src = c.ParamPath;
         var bytes = File.ReadAllBytes(src);
         string? saved = null;
+        // A .bak from before is the first version and stays: the test looks at a fresh one, then puts it back
+        var bak = src + ".bak";
+        var hadBak = File.Exists(bak) ? File.ReadAllBytes(bak) : null;
+        if (hadBak != null) File.Delete(bak);
         try
         {
             if (bytes.Length == 0)
@@ -445,7 +449,15 @@ void WritePass()
                 Check(made.Main.Str("Name") == "Made from nothing" && made.Section("BODY")!.Num("Mass") == 3, e.Folder + ": empty file filled");
                 continue;
             }
-            var before = c.Data.Emit();
+            // One value changed moves one line and nothing else
+            var untouched = c.CurrentText();
+            Check(ParamFile.FileEncoding.GetBytes(untouched).SequenceEqual(bytes), e.Folder + ": nothing changed, the same bytes");
+            c.Data.TopSpeed += 1;
+            var one = c.CurrentText().Split('\n');
+            var was = untouched.Split('\n');
+            Check(one.Length == was.Length && one.Zip(was).Count(x => x.First != x.Second) == 1, e.Folder + ": one value, one line");
+            bool ownCamera = c.Data.Camera != null; // its six lines are changed below too
+
             c.Data.TopSpeed = 123.5;
             c.Data.BodyMass = 2.25;
             c.Data.Wheels[2].Offset1 = new Vector3(1, 2, 3);
@@ -456,7 +468,7 @@ void WritePass()
             c.Data.Spinner.Type = 6;
             c.Data.Camera = new CameraData { HoodLook = 0.1 };
             var text = c.CurrentText();
-            Check(!c.Modified, e.Folder + ": clean after applying");
+            Check(c.Modified, e.Folder + ": making the text isn't saving: still changed");
             var r = new Car(game, e.Folder);
             r.LoadText(text);
             var d = r.Data;
@@ -466,9 +478,10 @@ void WritePass()
 
             var old = ParamFile.FileEncoding.GetString(bytes).Split('\n');
             var neu = text.Split('\n');
-            Check(old.Distinct().Count() - old.Intersect(neu).Count() <= 7, e.Folder + ": other lines kept");
+            Check(old.Distinct().Count() - old.Intersect(neu).Count() <= (ownCamera ? 13 : 7), e.Folder + ": other lines kept");
             Check(old[^1] == neu[^1], e.Folder + ": tail kept");
             c.Save();
+            Check(!c.Modified, e.Folder + ": saved, nothing left to save");
             saved = c.ParamPath;
             if (string.Equals(saved, src, StringComparison.OrdinalIgnoreCase))
                 Check(File.ReadAllBytes(saved + ".bak").SequenceEqual(bytes), e.Folder + ": backup");
@@ -481,8 +494,34 @@ void WritePass()
         {
             if (saved != null && !string.Equals(saved, src, StringComparison.OrdinalIgnoreCase)) File.Delete(saved);
             else File.WriteAllBytes(src, bytes);
-            if (File.Exists(src + ".bak")) File.Delete(src + ".bak");
+            if (File.Exists(bak)) File.Delete(bak);
+            if (hadBak != null) File.WriteAllBytes(bak, hadBak);
         }
+    }
+
+    // Nothing is taken for saved before it's on disk
+    {
+        var a = new Car(game, "adeon");
+        a.LoadText(a.PreviewText() + "\r\n; a note");
+        Check(a.Modified, "typed in parameters.txt: not saved, also a note");
+        a = new Car(game, "adeon");
+        var speed = a.Data.TopSpeed;
+        a.Data.TopSpeed += 5;
+        a.CurrentText();
+        a.Data.TopSpeed = speed;
+        Check(!a.Modified, "changed and back: nothing to save");
+        a.Data.TopSpeed += 5;
+        var block = game.WritePath("cars\\adeon\\parameters.txt") + ".tmp"; // a folder where the file goes: the save fails
+        Directory.CreateDirectory(block);
+        bool failed = false;
+        try { a.Save(); } catch (Exception) { failed = true; }
+        Directory.Delete(block);
+        Check(failed && a.Modified, "a save that failed isn't a save");
+        var model = Path.Combine(Path.GetTempPath(), "rvcs_whole.prm");
+        File.WriteAllText(model, "the old one");
+        try { Files.Write(model, w => { w.Write(1); throw new IOException("disk full"); }); } catch (IOException) { }
+        Check(File.ReadAllText(model) == "the old one" && !File.Exists(model + ".tmp"), "a write that fails halfway leaves the old file");
+        File.Delete(model);
     }
 
     // A new car and every tool on it

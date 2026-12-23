@@ -23,10 +23,11 @@ public static class Images
     }
 
     /// <summary>32 bit BMP keeps see-through parts, for RVGL</summary>
-    public static void SaveBmp32(SKBitmap b, string path)
+    public static void SaveBmp32(SKBitmap b, string path) => Files.Write(path, o => WriteBmp32(b, o));
+
+    static void WriteBmp32(SKBitmap b, BinaryWriter o)
     {
         int w = b.Width, h = b.Height;
-        using var o = new BinaryWriter(File.Create(path));
         o.Write((byte)'B'); o.Write((byte)'M');
         o.Write(54 + w * h * 4); o.Write(0); o.Write(54);
         o.Write(40); o.Write(w); o.Write(h); o.Write((short)1); o.Write((short)32);
@@ -40,10 +41,11 @@ public static class Images
     }
 
     /// <summary>24 bit BMP, what the game has always read</summary>
-    public static void SaveBmp24(SKBitmap b, string path)
+    public static void SaveBmp24(SKBitmap b, string path) => Files.Write(path, o => WriteBmp24(b, o));
+
+    static void WriteBmp24(SKBitmap b, BinaryWriter o)
     {
         int w = b.Width, h = b.Height, stride = (w * 3 + 3) & ~3;
-        using var o = new BinaryWriter(File.Create(path));
         o.Write((byte)'B'); o.Write((byte)'M');
         o.Write(54 + stride * h); o.Write(0); o.Write(54);
         o.Write(40); o.Write(w); o.Write(h); o.Write((short)1); o.Write((short)24);
@@ -70,6 +72,17 @@ public sealed class CheckReport
 public static class CarChecker
 {
     static bool None(string? p) => string.IsNullOrWhiteSpace(p) || p.Trim().Equals("NONE", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>A body or wheels in the wrong scale, said in words; null when their sizes can belong to one car</summary>
+    public static string? SizeProblem(Prm body, IEnumerable<Prm> wheels)
+    {
+        const string how = "1 metre in the .obj is 100 game units, a stock car is 75 to 320 units long";
+        float length = body.Max.Z - body.Min.Z;
+        if (length < 10 || length > 3000) return $"The body is {length:0.#} units long, its scale is wrong: {how}";
+        float tall = wheels.Select(w => w.Max.Y - w.Min.Y).DefaultIfEmpty(0).Max();
+        if (tall > length) return $"A wheel is {tall:0} units tall on a body {length:0} long, its scale is wrong: {how}";
+        return null;
+    }
 
     public static CheckReport Check(Car c)
     {
@@ -192,6 +205,8 @@ public static class CarChecker
                         r.Warnings.Add($"Wheel {i}: radius is {d.Wheels[i].Radius:0.0} but the model's is about {size:0.0}");
                 }
             }
+            // A wheel in another scale than the body (the stock cars' are up to half the body's length)
+            if (body != null && SizeProblem(body, wheels.Where(w => w != null).Select(w => w!)) is { } wrong) r.Errors.Add(wrong);
             foreach (var (a, b) in new[] { (0, 1), (2, 3) })
                 if (d.Wheels[a].Present && d.Wheels[b].Present &&
                     (Math.Abs(Math.Abs(d.Wheels[a].Offset1.X) - Math.Abs(d.Wheels[b].Offset1.X)) > 1 || Math.Abs(d.Wheels[a].Offset1.Z - d.Wheels[b].Offset1.Z) > 1))

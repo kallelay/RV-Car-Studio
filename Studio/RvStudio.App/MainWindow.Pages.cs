@@ -434,7 +434,7 @@ public sealed partial class MainWindow
         p.Header("Sounds");
         p.Link("The car's sounds are on the Files tab", () => GoTo(FilesTabIndex, "Sounds"));
         p.Header("Shadow");
-        p.Link("Its own shadow picture: Files tab; making one: Shade tab", () => GoTo(FilesTabIndex, "The car's files"));
+        p.Link("Its picture is on the Files tab", () => GoTo(FilesTabIndex, "The car's files"));
         ShadowRows(p);
         CameraRows(p);
         p.Header("Weapons");
@@ -927,6 +927,7 @@ public sealed partial class MainWindow
         }, TimeSpan.FromMilliseconds(400));
         texWatcher.Changed += onChange;
         texWatcher.Created += onChange;
+        texWatcher.Renamed += (s, e) => onChange(s, e); // editors that write a new file and put it in place
         texWatcher.EnableRaisingEvents = true;
     }
 

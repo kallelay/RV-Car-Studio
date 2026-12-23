@@ -2,10 +2,21 @@ RV Car Studio 3 is a new car editor for Re-Volt / RVGL, written again from the s
 
 ## Download
 
-- **Windows, installer: `RvCarStudio-3.0.5-win-x64-setup.exe`**. For your user only, no admin rights needed.
-- **Windows, zip: `RvCarStudio-3.0.5-win-x64.zip`**. Unzip it anywhere and run `RvCarStudio.exe`. Nothing to install.
-- **Linux (64-bit): `RvCarStudio-3.0.5-linux-x64.tar.gz`**. `tar -xzf` it and run `./RvCarStudio`. Tested on Ubuntu 24.04.
-- `RvCarStudio-3.0.5-source.zip`: the source they were built from. `SHA256SUMS.txt`: checksums.
+- **Windows, installer: `RvCarStudio-3.0.6-win-x64-setup.exe`**. For your user only, no admin rights needed.
+- **Windows, zip: `RvCarStudio-3.0.6-win-x64.zip`**. Unzip it anywhere and run `RvCarStudio.exe`. Nothing to install.
+- **Linux (64-bit): `RvCarStudio-3.0.6-linux-x64.tar.gz`**. `tar -xzf` it and run `./RvCarStudio`. Tested on Ubuntu 24.04.
+- `RvCarStudio-3.0.6-source.zip`: the source they were built from. `SHA256SUMS.txt`: checksums.
+
+## New in 3.0.6
+
+- **Fixed: changes could be lost.** After changing a value, opening the Files tab took away the "not saved" mark, and closing then dropped the change without asking. The same went for text typed in parameters.txt. The mark now goes only after a save that worked. If you have an older version, please update.
+- A save that fails says so and keeps your changes. Models, hulls, textures and zips are written whole before they replace the old file. Revert asks first.
+- UV editor: 1, 2 and 3 pick points, edges or faces. Points and edges move, size, turn, snap and flip on their own; Weld joins points, Split parts them. F shows what's picked, W hides the lines.
+- Race here: a new course, the School playground, long and blank, over hills and changing ground. It takes the place of the built-in roads.
+- Pictures in the car list show the outside of the car, racing stripes run along the car's middle, and wheels keep an even shade as they turn.
+- New car refuses a body or wheel in the wrong scale, and the car check says it too.
+- Textures saved by editors that swap files are seen.
+- Thanks to Burner94, CityWalker, Halogaland, MythicMonkey, Nero and Skarma, now named in About.
 
 ## New in 3.0.5
 

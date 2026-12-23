@@ -138,9 +138,11 @@ public sealed class Prm
 
     public void Save(string path)
     {
-        using var w = new BinaryWriter(File.Create(path));
-        Write(w);
-        if (OtherLods != null) w.Write(OtherLods);
+        Files.Write(path, w =>
+        {
+            Write(w);
+            if (OtherLods != null) w.Write(OtherLods);
+        });
     }
 
     void Write(BinaryWriter w)
@@ -287,9 +289,10 @@ public sealed class Hull
         return h;
     }
 
-    public void Save(string path)
+    public void Save(string path) => Files.Write(path, Write);
+
+    void Write(BinaryWriter w)
     {
-        using var w = new BinaryWriter(File.Create(path));
         w.Write((short)Convex.Count);
         foreach (var c in Convex)
         {

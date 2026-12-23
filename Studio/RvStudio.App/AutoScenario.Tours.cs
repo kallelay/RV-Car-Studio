@@ -60,6 +60,14 @@ public static partial class AutoScenario
                     await Wait(200);
                     Check(!made && nw.IsVisible && nw.Problem != "", $"New car refuses {what} and says why: {nw.Problem}");
                 }
+                // A wheel in another scale: taller than the car is long
+                var small = File.ReadAllLines(Path.Combine(models, "wheel.obj"));
+                var bigObj = Path.Combine(shots, "wheel_big.obj");
+                File.WriteAllLines(bigObj, small.Select(l => !l.StartsWith("v ") ? l : "v " + string.Join(" ", l.Split(' ', StringSplitOptions.RemoveEmptyEntries).Skip(1).Take(3)
+                    .Select(x => (double.Parse(x, System.Globalization.CultureInfo.InvariantCulture) * 100).ToString(System.Globalization.CultureInfo.InvariantCulture)))));
+                nw.Fill(NewCarKind.Original, "toyeca", "Bad Car", Path.Combine(models, "body.obj"), bigObj);
+                await Wait(300);
+                Check(!nw.Confirm() && nw.Problem.Contains("scale"), "New car refuses a wheel in the wrong scale: " + nw.Problem);
                 nw.Fill(NewCarKind.Original, "toyeca", "", Path.Combine(models, "body.obj"));
                 await Wait(300);
                 Check(!nw.Confirm() && nw.Problem != "", "New car with no name says so: " + nw.Problem);

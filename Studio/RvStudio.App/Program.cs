@@ -45,7 +45,7 @@ public sealed class StudioApp : Application
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime d)
         {
             string? path = null;
-            string? auto = null, look = null, release = null, releaseShots = null, tours = null, docs = null, speed = null, load = null, corners = null, review = null;
+            string? auto = null, look = null, release = null, releaseShots = null, tours = null, docs = null, speed = null, load = null, corners = null, review = null, keep = null;
             bool config = false;
             var a = Program.Args;
             for (int i = 0; i < a.Length; i++)
@@ -57,6 +57,7 @@ public sealed class StudioApp : Application
                 else if (a[i] == "-config") config = true;
                 else if (a[i] == "--auto" && i + 1 < a.Length) auto = a[++i];
                 else if (a[i] == "--corners" && i + 1 < a.Length) corners = a[++i];
+                else if (a[i] == "--keep" && i + 1 < a.Length) keep = a[++i];
                 else if (a[i] == "--review" && i + 1 < a.Length) review = a[++i];
                 else if (a[i] == "--look" && i + 1 < a.Length) look = a[++i];
                 else if (a[i] == "--release" && i + 2 < a.Length) { release = a[++i]; releaseShots = a[++i]; }
@@ -64,7 +65,7 @@ public sealed class StudioApp : Application
                 else if (a[i] == "--speed" && i + 1 < a.Length) { speed = a[++i]; AutoScenario.SpeedCars = a[(i + 1)..]; break; }
                 else if (a[i] == "--tours" && i + 2 < a.Length) { tours = a[++i]; releaseShots = a[++i]; }
             }
-            AutoScenario.Running = auto != null || look != null || release != null || tours != null || docs != null || speed != null || corners != null || review != null;
+            AutoScenario.Running = auto != null || look != null || release != null || tours != null || docs != null || speed != null || corners != null || review != null || keep != null;
             // A test run starts as it always looked, whatever you chose
             Look.Apply(AutoScenario.Running ? ThemeKind.Classic : Settings.Theme);
             var w = new MainWindow(config ? "" : path);
@@ -73,6 +74,7 @@ public sealed class StudioApp : Application
             if (load != null) w.Opened += (_, _) => w.LoadFromCommandLine(load);
             if (auto != null) w.Opened += async (_, _) => await AutoScenario.Run(w, auto);
             if (corners != null) w.Opened += async (_, _) => await AutoScenario.RunCorners(w, corners);
+            if (keep != null) w.Opened += async (_, _) => await AutoScenario.RunKeep(w, keep);
             if (review != null) w.Opened += async (_, _) => await AutoScenario.RunReview(w, review);
             if (look != null) w.Opened += async (_, _) => await AutoScenario.RunLook(w, look);
             if (release != null) w.Opened += async (_, _) => await AutoScenario.RunRelease(w, release, releaseShots!);

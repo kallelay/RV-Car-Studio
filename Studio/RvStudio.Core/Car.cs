@@ -283,7 +283,10 @@ public sealed class Car
 
     public ParamFile File_ { get; private set; }
     public CarData Data { get; set; }
-    List<ParamEntry> baseEntries;
+    // baseEntries: the values as they stand in File_'s text. savedEntries, savedText: as they are on disk
+    List<ParamEntry> baseEntries, savedEntries;
+    string savedText;
+    bool textEdited;
 
     public Car(GameFolder game, string folder)
     {
@@ -291,7 +294,8 @@ public sealed class Car
         Folder = folder;
         File_ = ParamFile.Load(ParamPath);
         Data = CarData.From(File_, GameFolder.IsStock(folder));
-        baseEntries = Data.Emit();
+        baseEntries = savedEntries = Data.Emit();
+        savedText = File_.Text;
     }
 
     public void LoadText(string text)
@@ -299,23 +303,32 @@ public sealed class Car
         File_ = new ParamFile(text);
         Data = CarData.From(File_, GameFolder.IsStock(Folder));
         baseEntries = Data.Emit();
+        textEdited = File_.Text != savedText;
     }
 
-    public bool Modified
+    /// <summary>Changes that aren't on disk yet. Only a Save that worked clears it: showing the text, or a save that failed, doesn't</summary>
+    public bool Modified => textEdited || Differs(savedEntries);
+
+    bool Differs(List<ParamEntry> from)
     {
-        get
-        {
-            var now = Data.Emit();
-            if (now.Count != baseEntries.Count) return true;
-            for (int i = 0; i < now.Count; i++) if (now[i].Value != baseEntries[i].Value) return true;
-            return false;
-        }
+        var now = Data.Emit();
+        if (now.Count != from.Count) return true;
+        for (int i = 0; i < now.Count; i++) if (now[i].Value != from[i].Value) return true;
+        return false;
+    }
+
+    // The text on disk is File_'s
+    void Saved()
+    {
+        savedEntries = baseEntries;
+        savedText = File_.Text;
+        textEdited = false;
     }
 
     /// <summary>The text Save would write now, without touching anything</summary>
     public string PreviewText()
     {
-        if (!Modified) return File_.Text;
+        if (!Differs(baseEntries)) return File_.Text;
         var f = new ParamFile(File_.Text);
         f.Apply(baseEntries, Data.Emit());
         return f.Text;
@@ -324,7 +337,7 @@ public sealed class Car
     /// <summary>The file text with the current values. Unchanged values keep their exact text</summary>
     public string CurrentText()
     {
-        if (Modified)
+        if (Differs(baseEntries))
         {
             File_.Apply(baseEntries, Data.Emit());
             baseEntries = Data.Emit();
@@ -341,6 +354,7 @@ public sealed class Car
         var tmp = target + ".tmp";
         File.WriteAllText(tmp, content, ParamFile.FileEncoding);
         File.Move(tmp, target, true);
+        Saved();
     }
 
     // Paths from the old folder of the car to the new one
@@ -398,6 +412,7 @@ public sealed class Car
         c.Data.Name = newName;
         c.CurrentText();
         File.WriteAllText(c.ParamPath, c.File_.Text, ParamFile.FileEncoding);
+        c.Saved();
         return c;
     }
 
@@ -415,6 +430,7 @@ public sealed class Car
         c.File_.Apply(old.Emit(), d.Emit());
         c.baseEntries = d.Emit();
         File.WriteAllText(c.ParamPath, c.File_.Text, ParamFile.FileEncoding);
+        c.Saved();
         return c;
     }
 
@@ -508,7 +524,19 @@ public sealed class Car
     /// <summary>Zip to unzip on the main Re-Volt folder</summary>
     public void Pack(string zipPath, bool withExternal)
     {
-        if (File.Exists(zipPath)) File.Delete(zipPath);
+        // Whole first, then in place of an older zip: a pack that fails leaves the older one
+        var tmp = zipPath + ".tmp";
+        try
+        {
+            File.Delete(tmp);
+            PackTo(tmp, withExternal);
+            File.Move(tmp, zipPath, true);
+        }
+        finally { File.Delete(tmp); }
+    }
+
+    void PackTo(string zipPath, bool withExternal)
+    {
         using var zip = ZipFile.Open(zipPath, ZipArchiveMode.Create);
         foreach (var (rel, f) in Game.CarFiles(Folder))
         {
@@ -525,6 +553,18 @@ public sealed class Car
 
 public static class Files
 {
+    /// <summary>Writes a file whole, then puts it in place: a full disk or a crash halfway leaves the old one as it was</summary>
+    public static void Write(string path, Action<BinaryWriter> write)
+    {
+        var tmp = path + ".tmp";
+        try
+        {
+            using (var w = new BinaryWriter(File.Create(tmp))) write(w);
+            File.Move(tmp, path, true);
+        }
+        catch { try { File.Delete(tmp); } catch (Exception) { } throw; }
+    }
+
     public static void Backup(string path)
     {
         if (File.Exists(path) && !File.Exists(path + ".bak")) File.Copy(path, path + ".bak");

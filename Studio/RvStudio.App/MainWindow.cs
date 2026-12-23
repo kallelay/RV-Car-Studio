@@ -263,7 +263,7 @@ public sealed partial class MainWindow : Window
         var bottom = new StackPanel { Margin = new Thickness(8), Spacing = 4 };
         var newBtn = new Button { Content = "+  New car", HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Center, FontSize = 12 };
         newBtn.Click += async (_, _) => await NewCar();
-        var keep = new Button { Content = "Keep the open car", HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Center, FontSize = 12 };
+        var keep = keepBtn = new Button { Content = "Keep the open car", HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Center, FontSize = 12 };
         keep.Click += (_, _) => SetLocked(Doc.Car != null);
         bottom.Children.Add(keep);
         var random = new Button { Content = "Random car", HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Center, FontSize = 12 };
@@ -334,6 +334,8 @@ public sealed partial class MainWindow : Window
     };
 
     public bool StockBannerShown => stockBanner.IsVisible;
+    public bool HudShown => hudBox.IsVisible;
+    public bool CubeShown => cubeBox.IsVisible;
 
     void BuildStockBanner()
     {
@@ -479,8 +481,11 @@ public sealed partial class MainWindow : Window
         Say(s.Label + ": " + Names.File(rel));
     }
 
+    Button? keepBtn;
+
     public void SetLocked(bool locked)
     {
+        if (keepBtn != null) keepBtn.IsVisible = Doc.Car != null;
         lockedPanel.IsVisible = locked;
         pickerPanel.IsVisible = !locked;
         ShowLeft();
@@ -614,7 +619,7 @@ public sealed partial class MainWindow : Window
         file.Items.Add(Item("Save", async () => await SaveAsked(), "Ctrl+S"));
         file.Items.Add(Item("Make a copy of this car...", async () => await CopyCar()));
         file.Items.Add(Item("Back to the game's version of this car...", async () => await DropLocal()));
-        file.Items.Add(Item("Revert to the saved car", Revert));
+        file.Items.Add(Item("Revert to the saved car", async () => await ReloadCar()));
         file.Items.Add(new Separator());
         file.Items.Add(Item("Open car folder", OpenFolder));
         file.Items.Add(Item("Rename car folder...", async () => await RenameCar()));
@@ -1037,15 +1042,17 @@ public sealed partial class MainWindow : Window
     {
         // The texture editor first: its painting and faces belong to this car, not the next one
         if (TextureEditor != null && !await TextureEditor.AskClose()) return false;
+        ApplyRaw(); // typed in parameters.txt a moment ago
         if (!Doc.Modified) return true;
         var r = await Dialogs.Ask(this, "Save the changes of " + Doc.D!.Name + "?", "Save", "Don't save", "Cancel");
-        if (r == 0) { Save(); return true; }
+        if (r == 0) { Save(); return !Doc.Modified; } // the save failed: stay, nothing is lost
         return r == 1;
     }
 
     bool closingOk;
     async void OnClosing(object? sender, WindowClosingEventArgs e)
     {
+        ApplyRaw();
         if (closingOk || (!Doc.Modified && TextureEditor?.TexDirty != true)) return;
         e.Cancel = true;
         if (await AskSave()) { closingOk = true; Close(); }
@@ -1053,6 +1060,7 @@ public sealed partial class MainWindow : Window
 
     void OnCarOpened()
     {
+        if (hudBox.IsVisible) EndDriveView();
         stockBanner.IsVisible = false;
         shadeOld = null;
         ResetPaint();
@@ -1126,6 +1134,7 @@ public sealed partial class MainWindow : Window
         if (Doc.Car == null) return;
         try
         {
+            ApplyRaw();
             NoteOwnWrite();
             Doc.Save();
             RefreshRaw();
@@ -1133,7 +1142,20 @@ public sealed partial class MainWindow : Window
             Say("Saved " + Doc.Car.ParamPath);
             Did("Save");
         }
-        catch (Exception ex) { Say("Couldn't save: " + ex.Message); }
+        catch (Exception ex) { SaveFailed(ex); }
+    }
+
+    bool failShown;
+
+    /// <summary>A save that failed is said in a message, not only in the line at the bottom: the changes are still here, not on disk</summary>
+    async void SaveFailed(Exception ex)
+    {
+        if (AutoSave) SetAutoSave(false); // not the same message every few seconds
+        Say("Couldn't save: " + ex.Message);
+        if (failShown || AutoScenario.Running) return;
+        failShown = true;
+        try { await Dialogs.Ask(this, "The car isn't saved.\n\n" + ex.Message + "\n\nYour changes are still here. Is the folder read only, the disk full, or the file open in another program?", "OK"); }
+        finally { failShown = false; }
     }
 
     void Revert()
@@ -1293,14 +1315,23 @@ public sealed partial class MainWindow : Window
 
     public void StopDrive()
     {
-        simTimer.Stop();
+        EndDriveView();
         Doc.StopSim();
-        raceMap.Race = null;
-        raceMap.IsVisible = false;
-        hudBox.IsVisible = false;
+        stockBanner.IsVisible = overView && Doc.IsStockCar && Doc.Modified;
+        overView = false;
         View.SetView(ViewMode.Perspective);
         View.FrameCar();
         Say("Back to editing");
+    }
+
+    /// <summary>The clock, the speed box and the map off, the cube back (also when another car is opened during a drive)</summary>
+    void EndDriveView()
+    {
+        simTimer.Stop();
+        raceMap.Race = null;
+        raceMap.IsVisible = false;
+        hudBox.IsVisible = false;
+        cubeBox.IsVisible = Settings.ViewCube;
     }
 
     float driveCamYaw = float.NaN;
@@ -1313,6 +1344,8 @@ public sealed partial class MainWindow : Window
         keys.Clear();
     }
 
+    bool overView; // the question about a stock car was up when the drive began: it comes back after
+
     // Is the view drawing while the cars move: checked every half second, asked again when it stopped
     int watchFrames;
     DateTime watchSince;
@@ -1320,6 +1353,8 @@ public sealed partial class MainWindow : Window
 
     void BeginSim()
     {
+        overView = stockBanner.IsVisible || (overView && !cubeBox.IsVisible);
+        stockBanner.IsVisible = cubeBox.IsVisible = false; // the speed, the places and the map go where they are
         driveCamYaw = float.NaN;
         simLast = DateTime.UtcNow;
         watchFrames = View.FramesDrawn;
@@ -1347,7 +1382,7 @@ public sealed partial class MainWindow : Window
             {
                 frameError = ex.Message;
                 Say("The 3D view couldn't draw this frame: " + ex.Message + ". It keeps trying; Esc leaves");
-                try
+                if (!AutoScenario.Running) try // a test run's made-up errors stay out of your crash.log
                 {
                     var logFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "RvCarStudio", "crash.log");
                     Directory.CreateDirectory(Path.GetDirectoryName(logFile)!);
@@ -1729,6 +1764,7 @@ public sealed partial class MainWindow : Window
         try
         {
             await SaveAsked();
+            if (Doc.Modified) { if (StatusText.Text?.StartsWith("Couldn't save") != true) Say("Not started: the car isn't saved"); return; }
             var run = new TestRun(Doc.Car.Game);
             if (run.FindExe() == null) { Say("No RVGL found in " + Doc.Car.Game.Root); return; }
             var game = run.Start(Doc.Car.Folder, SelectedLevel, dev, RaceCars, RaceLaps);
@@ -1853,6 +1889,7 @@ public sealed partial class MainWindow : Window
     {
         if (Doc.Car == null) return;
         if (Doc.Modified) Save();
+        if (Doc.Modified) return; // not saved: the zip would hold the car as it was
         if (!readmeDone)
         {
             var rm = Doc.Car.Game.Find("cars\\" + Doc.Car.Folder + "\\readme.txt");
